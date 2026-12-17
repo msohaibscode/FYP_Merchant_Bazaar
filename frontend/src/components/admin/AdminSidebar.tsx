@@ -91,7 +91,7 @@ export default function AdminSidebar({
         <div style={{ padding: "1.25rem 1.25rem", borderBottom: "1px solid #1e293b" }}>
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "0.5rem" }}>
             <div style={{ display: "flex", alignItems: "center", gap: "0.65rem" }}>
-              <Image src="/logo.png" alt="Merchant Bazaar" width={30} height={30} />
+              <Image src="/logo.png" alt="Merchant Bazaar" width={45} height={30} style={{ width: "auto", height: "30px", objectFit: "contain" }} />
               <span style={{ fontSize: "1.15rem", fontWeight: 800, color: "#ffffff" }}>
                 Merchant<span style={{ color: "#34d399" }}>Bazaar</span>
               </span>
