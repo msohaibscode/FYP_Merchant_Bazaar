@@ -202,6 +202,16 @@ export default function SplitAuthView({
 
       {/* Right Side: Light Backdrop with Crisp Gold Curves & Floating White Card */}
       <div className="mb-split-form-panel">
+        {/* Crisp top-left golden corner wave (mobile balance) */}
+        <svg
+          className="mb-split-curve-tl"
+          viewBox="0 0 220 220"
+          fill="none"
+          aria-hidden="true"
+        >
+          <path d="M0 175C45 85 110 32 205 0H0V175Z" fill="#F5B700" fillOpacity="0.92" />
+          <path d="M0 115C35 58 85 22 150 0H0V115Z" fill="#FDE047" fillOpacity="0.5" />
+        </svg>
         {/* Crisp bottom-right golden corner wave */}
         <svg
           className="mb-split-curve-br"
@@ -217,10 +227,14 @@ export default function SplitAuthView({
             <button
               type="button"
               onClick={onClose}
-              className="mb-split-close-btn"
+              className="mb-split-close-btn mb-split-close-icon-only"
               aria-label="Close"
+              title="Close"
             >
-              Close
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                <line x1="18" y1="6" x2="6" y2="18" />
+                <line x1="6" y1="6" x2="18" y2="18" />
+              </svg>
             </button>
           ) : (
             <Link href="/" className="mb-split-close-btn">

@@ -65,13 +65,13 @@
 }
 
 .docs-mobile-toggle-btn:hover {
-  background: #24262E;
+  background: #F1F5F9;
 }
 
 .docs-mobile-active-label {
   font-family: var(--font-jakarta), var(--font-inter), sans-serif;
   font-size: 0.8rem;
-  color: #F5B700;
+  color: #D99B00;
   font-weight: 600;
   max-width: 170px;
   white-space: nowrap;
@@ -83,7 +83,7 @@
 .docs-mobile-drawer-overlay {
   position: fixed;
   inset: 0;
-  background: rgba(15, 17, 20, 0.72);
+  background: rgba(15, 23, 42, 0.45);
   -webkit-backdrop-filter: blur(4px);
   backdrop-filter: blur(4px);
   z-index: 9999;
@@ -95,12 +95,12 @@
 .docs-mobile-drawer {
   width: 85%;
   max-width: 320px;
-  background: #141418;
+  background: #FFFFFF;
   height: 100%;
   display: flex;
   flex-direction: column;
-  border-right: 1px solid #2A2D34;
-  box-shadow: 4px 0 25px rgba(0, 0, 0, 0.4);
+  border-right: 1px solid #E5E7EB;
+  box-shadow: 4px 0 25px rgba(15, 23, 42, 0.14);
   animation: slideInLeft 0.25s ease;
 }
 
@@ -119,14 +119,14 @@
   justify-content: space-between;
   align-items: center;
   padding: 1.25rem 1.25rem 1rem 1.25rem;
-  border-bottom: 1px solid #2A2D34;
+  border-bottom: 1px solid #E5E7EB;
 }
 
 .docs-drawer-title {
   font-family: var(--font-jakarta), var(--font-inter), sans-serif;
   font-size: 1.05rem;
-  font-weight: 600;
-  color: #F3F5F8;
+  font-weight: 700;
+  color: #18191D;
 }
 
 .docs-drawer-close {
@@ -134,9 +134,13 @@
   border: none;
   font-size: 1.5rem;
   line-height: 1;
-  color: #A6B0BE;
+  color: #4B5563;
   cursor: pointer;
   padding: 0.25rem;
+}
+
+.docs-drawer-close:hover {
+  color: #DC2626;
 }
 
 .docs-drawer-scroll {
