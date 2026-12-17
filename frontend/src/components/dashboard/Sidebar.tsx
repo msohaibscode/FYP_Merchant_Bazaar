@@ -118,7 +118,7 @@ export default function Sidebar({
         <div style={{ padding: "1.25rem", borderBottom: "1px solid #f3f4f6" }}>
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "0.85rem" }}>
             <Link href="/" style={{ display: "flex", alignItems: "center", gap: "0.6rem", textDecoration: "none" }}>
-              <Image src="/logo.png" alt="Merchant Bazaar" width={32} height={32} />
+              <Image src="/logo.png" alt="Merchant Bazaar" width={48} height={32} style={{ width: "auto", height: "32px", objectFit: "contain" }} />
               <span style={{ fontSize: "1.15rem", fontWeight: 800, color: "#111827" }}>
                 Merchant<span style={{ color: "#1a5c38" }}>Bazaar</span>
               </span>

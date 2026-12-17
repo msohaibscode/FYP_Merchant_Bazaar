@@ -8,6 +8,7 @@ import { useAuth } from "@/context/AuthContext";
 
 export default function Navbar() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [menuClosing, setMenuClosing] = useState(false);
   const { openSignIn, openSignUp } = useAuthModal();
   const { isAuthenticated, isAdmin, logout } = useAuth();
 
@@ -23,7 +24,19 @@ export default function Navbar() {
     };
   }, [mobileMenuOpen]);
 
-  const closeMenu = () => setMobileMenuOpen(false);
+  const openMenu = () => {
+    setMenuClosing(false);
+    setMobileMenuOpen(true);
+  };
+
+  const closeMenu = () => {
+    if (!mobileMenuOpen || menuClosing) return;
+    setMenuClosing(true);
+    setTimeout(() => {
+      setMobileMenuOpen(false);
+      setMenuClosing(false);
+    }, 480);
+  };
 
   return (
     <>
@@ -34,8 +47,8 @@ export default function Navbar() {
             <Image
               src="/logo.png"
               alt="Merchant Bazaar"
-              width={48}
-              height={48}
+              width={84}
+              height={56}
               className="landing-navbar-logo"
               priority
             />
@@ -51,12 +64,15 @@ export default function Navbar() {
           <div className="landing-navbar-right">
             {/* Desktop Action Buttons */}
             <div className="landing-navbar-actions">
-              <Link href="/docs" className="landing-nav-link">
-                Docs
-              </Link>
+              <a href="/#how-it-works" className="landing-nav-link">
+                How it works
+              </a>
               <a href="/#pricing" className="landing-nav-link">
                 Pricing
               </a>
+              <Link href="/docs" className="landing-nav-link">
+                Docs
+              </Link>
               {isAuthenticated ? (
                 <>
                   <Link
@@ -125,7 +141,7 @@ export default function Navbar() {
             <button
               type="button"
               className="landing-hamburger-btn"
-              onClick={() => setMobileMenuOpen(true)}
+              onClick={openMenu}
               aria-label="Toggle navigation menu"
               aria-expanded={mobileMenuOpen}
               suppressHydrationWarning
@@ -151,7 +167,18 @@ export default function Navbar() {
 
       {/* Full-Screen Curtain Dropdown Mobile / Tablet Menu */}
       {mobileMenuOpen && (
-        <div className="curtain-menu-overlay" role="dialog" aria-modal="true" aria-label="Mobile Navigation">
+        <div
+          className={`curtain-menu-overlay ${menuClosing ? "curtain-menu-closing" : ""}`}
+          onAnimationEnd={() => {
+            if (menuClosing) {
+              setMobileMenuOpen(false);
+              setMenuClosing(false);
+            }
+          }}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Mobile Navigation"
+        >
           <div className="curtain-menu-container">
             {/* Top Bar with Brand on Left & Close Button on Right */}
             <div className="curtain-menu-header">
@@ -159,8 +186,8 @@ export default function Navbar() {
                 <Image
                   src="/logo.png"
                   alt="Merchant Bazaar"
-                  width={42}
-                  height={42}
+                  width={72}
+                  height={48}
                   className="landing-navbar-logo"
                 />
                 <div className="landing-navbar-brand-text">
@@ -186,18 +213,24 @@ export default function Navbar() {
 
             {/* Navigation Links with smooth curtain dividers */}
             <nav className="curtain-nav-links">
-              <Link href="/docs" className="curtain-nav-item" onClick={closeMenu}>
-                <span>Docs</span>
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                  <polyline points="9 18 15 12 9 6"></polyline>
-                </svg>
-              </Link>
-              <a href="/#pricing" className="curtain-nav-item" onClick={closeMenu}>
-                <span>Pricing</span>
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <a href="/#how-it-works" className="curtain-nav-item" onClick={closeMenu}>
+                <span>How it works</span>
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75">
                   <polyline points="9 18 15 12 9 6"></polyline>
                 </svg>
               </a>
+              <a href="/#pricing" className="curtain-nav-item" onClick={closeMenu}>
+                <span>Pricing</span>
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75">
+                  <polyline points="9 18 15 12 9 6"></polyline>
+                </svg>
+              </a>
+              <Link href="/docs" className="curtain-nav-item" onClick={closeMenu}>
+                <span>Docs</span>
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75">
+                  <polyline points="9 18 15 12 9 6"></polyline>
+                </svg>
+              </Link>
             </nav>
 
             {/* Bottom Actions */}
