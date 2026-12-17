@@ -5015,6 +5015,10 @@ button[aria-label*="Next.js"] {
   z-index: 2;
 }
 
+.mb-split-curve-tl {
+  display: none;
+}
+
 .mb-split-curve-br {
   position: absolute;
   bottom: 0;
@@ -5057,6 +5061,13 @@ button[aria-label*="Next.js"] {
   background-color: #FEE2E2;
   border-color: #FCA5A5;
   color: #DC2626;
+}
+
+.mb-split-close-icon-only {
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  border-radius: 50%;
 }
 
 .mb-split-card {
@@ -5268,11 +5279,26 @@ button[aria-label*="Next.js"] {
   }
   .mb-split-form-panel {
     min-height: 100dvh;
-    padding: 3.75rem 1.25rem 2rem 1.25rem;
-    justify-content: flex-start;
+    padding: 4.5rem 1.25rem 3.5rem 1.25rem;
+    justify-content: center;
+  }
+  .mb-split-curve-tl {
+    display: block;
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 110px;
+    height: 110px;
+    pointer-events: none;
+    z-index: 0;
+  }
+  .mb-split-curve-br {
+    width: 110px;
+    height: 110px;
   }
   .mb-split-card {
-    padding: 1.5rem 1.25rem;
+    max-width: 390px;
+    padding: 1.3rem 1.15rem;
     border-radius: 20px;
   }
   .mb-split-row-2 {
