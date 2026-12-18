@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { useVoiceSalesman } from "@/hooks/useVoiceSalesman";
 
 interface SalesmanWidgetProps {
@@ -9,12 +9,297 @@ interface SalesmanWidgetProps {
   primaryColor?: string;
 }
 
+// ── Product Recommendation Card ───────────────────────────────────────────────
+// Rendered inside the widget when the AI recommends a specific product.
+// Displays verified data from the backend tool_call payload only.
+interface RecommendedProduct {
+  id: string;
+  name: string;
+  price: number;
+  image_url?: string | null;
+  available_colors?: string[];
+  available_sizes?: string[];
+  match_reasons?: string[];
+}
+
+function ProductRecommendationCard({
+  product,
+  primaryColor,
+  onView,
+  onAdd,
+}: {
+  product: RecommendedProduct;
+  primaryColor: string;
+  onView: () => void;
+  onAdd: () => void;
+}) {
+  return (
+    <div style={{
+      marginTop: "0.5rem",
+      border: `1px solid ${primaryColor}30`,
+      borderRadius: "10px",
+      overflow: "hidden",
+      backgroundColor: "#f9fafb",
+    }}>
+      {product.image_url && (
+        <img
+          src={product.image_url}
+          alt={product.name}
+          style={{ width: "100%", height: "100px", objectFit: "cover" }}
+          onError={(e) => { (e.target as HTMLImageElement).style.display = "none"; }}
+        />
+      )}
+      <div style={{ padding: "0.6rem 0.75rem" }}>
+        <div style={{ fontSize: "0.82rem", fontWeight: 700, color: "#111827", marginBottom: "2px" }}>
+          {product.name}
+        </div>
+        <div style={{ fontSize: "0.9rem", fontWeight: 800, color: primaryColor, marginBottom: "4px" }}>
+          Rs {Number(product.price).toLocaleString()}
+        </div>
+        {product.match_reasons && product.match_reasons.length > 0 && (
+          <div style={{ fontSize: "0.68rem", color: "#6b7280", marginBottom: "6px", lineHeight: 1.4 }}>
+            {product.match_reasons[0]}
+          </div>
+        )}
+        <div style={{ display: "flex", gap: "6px" }}>
+          <button
+            type="button"
+            onClick={onView}
+            style={{
+              flex: 1,
+              padding: "5px 0",
+              borderRadius: "6px",
+              border: `1px solid ${primaryColor}`,
+              backgroundColor: "#fff",
+              color: primaryColor,
+              fontSize: "0.72rem",
+              fontWeight: 700,
+              cursor: "pointer",
+            }}
+          >
+            👁 View
+          </button>
+          <button
+            type="button"
+            onClick={onAdd}
+            style={{
+              flex: 1,
+              padding: "5px 0",
+              borderRadius: "6px",
+              border: "none",
+              backgroundColor: primaryColor,
+              color: "#fff",
+              fontSize: "0.72rem",
+              fontWeight: 700,
+              cursor: "pointer",
+            }}
+          >
+            🛒 Add
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ── Order Collection Overlay ──────────────────────────────────────────────────
+// Shown inside widget during voice order collection (name → email → phone → address → review → confirm)
+interface OrderStep {
+  field: string;
+  label: string;
+  done: boolean;
+}
+
+interface OrderSummaryData {
+  customer_name?: string;
+  customer_email?: string;
+  customer_phone_masked?: string;
+  delivery_address?: string;
+  line_items?: Array<{
+    product_name: string;
+    variant_info?: string;
+    quantity: number;
+    unit_price: number;
+    line_total: number;
+  }>;
+  product_subtotal?: number;
+  delivery_charge?: number;
+  total_amount?: number;
+  delivery_note?: string;
+  payment_method?: string;
+}
+
+function OrderCollectionOverlay({
+  currentField,
+  primaryColor,
+  orderSummary,
+}: {
+  currentField: string | null;
+  primaryColor: string;
+  orderSummary?: OrderSummaryData | null;
+}) {
+  const steps: OrderStep[] = [
+    { field: "name", label: "Name", done: false },
+    { field: "email", label: "Email", done: false },
+    { field: "phone", label: "Phone", done: false },
+    { field: "address", label: "Address", done: false },
+    { field: "review", label: "Review", done: false },
+    { field: "confirm", label: "Confirm", done: false },
+  ];
+
+  const currentIdx = steps.findIndex((s) => s.field === currentField);
+  steps.forEach((s, i) => { s.done = i < currentIdx; });
+
+  const isReviewStep = currentField === "review" || currentField === "confirm";
+
+  return (
+    <div style={{
+      marginTop: "0.5rem",
+      backgroundColor: "#f0fdf4",
+      border: "1px solid #bbf7d0",
+      borderRadius: "10px",
+      padding: "0.65rem 0.75rem",
+    }}>
+      <div style={{ fontSize: "0.72rem", fontWeight: 700, color: "#15803d", marginBottom: "0.5rem" }}>
+        📦 Order Collection
+      </div>
+
+      {/* Step progress bar */}
+      <div style={{ display: "flex", gap: "3px", alignItems: "center", marginBottom: isReviewStep ? "0.6rem" : "0" }}>
+        {steps.map((step, i) => (
+          <React.Fragment key={step.field}>
+            <div style={{
+              display: "flex",
+              flexDirection: "column",
+              alignItems: "center",
+              gap: "2px",
+            }}>
+              <div style={{
+                width: "18px",
+                height: "18px",
+                borderRadius: "50%",
+                backgroundColor: step.done
+                  ? primaryColor
+                  : step.field === currentField
+                  ? "#fef3c7"
+                  : "#e5e7eb",
+                border: step.field === currentField ? "2px solid #f59e0b" : "none",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                fontSize: "0.55rem",
+                color: step.done ? "#fff" : "#374151",
+                fontWeight: 700,
+                flexShrink: 0,
+              }}>
+                {step.done ? "✓" : i + 1}
+              </div>
+              <div style={{
+                fontSize: "0.55rem",
+                color: step.field === currentField ? "#92400e" : "#6b7280",
+                fontWeight: step.field === currentField ? 700 : 400,
+                whiteSpace: "nowrap",
+              }}>
+                {step.label}
+              </div>
+            </div>
+            {i < steps.length - 1 && (
+              <div style={{
+                height: "1px",
+                flex: 1,
+                backgroundColor: step.done ? primaryColor : "#e5e7eb",
+                marginBottom: "14px",
+              }} />
+            )}
+          </React.Fragment>
+        ))}
+      </div>
+
+      {/* Full order summary — shown at review and confirm steps */}
+      {isReviewStep && orderSummary && (
+        <div style={{
+          backgroundColor: "#ffffff",
+          border: "1px solid #d1fae5",
+          borderRadius: "8px",
+          padding: "0.6rem 0.65rem",
+          fontSize: "0.72rem",
+          color: "#1f2937",
+          marginTop: "0.3rem",
+        }}>
+          {/* Items */}
+          {orderSummary.line_items && orderSummary.line_items.map((item, i) => (
+            <div key={i} style={{ display: "flex", justifyContent: "space-between", marginBottom: "2px" }}>
+              <span style={{ color: "#374151" }}>
+                {item.product_name}
+                {item.variant_info ? ` (${item.variant_info})` : ""}
+                {" "}×{item.quantity}
+              </span>
+              <span style={{ fontWeight: 700 }}>Rs {item.line_total.toLocaleString()}</span>
+            </div>
+          ))}
+          <div style={{ borderTop: "1px solid #e5e7eb", marginTop: "4px", paddingTop: "4px" }}>
+            <div style={{ display: "flex", justifyContent: "space-between" }}>
+              <span>Subtotal</span>
+              <span>Rs {(orderSummary.product_subtotal ?? 0).toLocaleString()}</span>
+            </div>
+            <div style={{ display: "flex", justifyContent: "space-between" }}>
+              <span>Delivery</span>
+              <span style={{ color: "#15803d", fontWeight: 600 }}>
+                {(orderSummary.delivery_charge ?? 0) === 0 ? "Free" : `Rs ${orderSummary.delivery_charge}`}
+              </span>
+            </div>
+            <div style={{ display: "flex", justifyContent: "space-between", fontWeight: 800, fontSize: "0.78rem", marginTop: "2px" }}>
+              <span>Total</span>
+              <span style={{ color: primaryColor }}>Rs {(orderSummary.total_amount ?? 0).toLocaleString()}</span>
+            </div>
+          </div>
+          {/* Delivery address */}
+          {orderSummary.delivery_address && (
+            <div style={{ marginTop: "4px", color: "#6b7280", fontSize: "0.68rem" }}>
+              📍 {orderSummary.delivery_address}
+            </div>
+          )}
+          {/* Payment method */}
+          <div style={{ marginTop: "2px", color: "#6b7280", fontSize: "0.68rem" }}>
+            💵 {orderSummary.payment_method || "Cash on Delivery"}
+          </div>
+          {/* Explicit confirmation instruction */}
+          {currentField === "review" && (
+            <div style={{
+              marginTop: "6px",
+              padding: "4px 6px",
+              backgroundColor: "#fef3c7",
+              borderRadius: "5px",
+              fontSize: "0.68rem",
+              color: "#92400e",
+              fontWeight: 600,
+            }}>
+              Say &ldquo;confirm order&rdquo; or &ldquo;haan confirm karo&rdquo; to place order
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ── Main SalesmanWidget ───────────────────────────────────────────────────────
+
 export default function SalesmanWidget({
   subdomain,
   storeName = "Store",
   primaryColor = "#1a5c38",
 }: SalesmanWidgetProps) {
   const [isExpanded, setIsExpanded] = useState(true);
+
+  // ── Voice Navigation State ──────────────────────────────────────────────
+  // Tracks the most recent recommended product for the in-widget card.
+  const [recommendedProduct, setRecommendedProduct] = useState<RecommendedProduct | null>(null);
+  // Tracks current order collection field for the overlay.
+  const [orderCollectionField, setOrderCollectionField] = useState<string | null>(null);
+  // Tracks the current order summary (shown at review step).
+  const [orderSummary, setOrderSummary] = useState<OrderSummaryData | null>(null);
+
   const {
     isListening,
     isSpeaking,
@@ -38,6 +323,85 @@ export default function SalesmanWidget({
     stopSpeaking,
     triggerManualWelcome,
   } = useVoiceSalesman(subdomain);
+
+  // ── Listen for action events to update widget-level UI ───────────────────
+  // The storefront page handles navigation/cart actions.
+  // The widget handles its own UI: recommendation cards + order overlay.
+  useEffect(() => {
+    const handleAction = (event: Event) => {
+      const action = (event as CustomEvent).detail;
+      if (!action?.action) return;
+
+      switch (action.action) {
+        // Show recommendation card for the first product when AI filters
+        case "filter_products": {
+          const prods = action.products;
+          if (Array.isArray(prods) && prods.length > 0) {
+            setRecommendedProduct(prods[0] as RecommendedProduct);
+          } else {
+            setRecommendedProduct(null);
+          }
+          setOrderCollectionField(null);
+          break;
+        }
+
+        // Show recommendation card for single opened product
+        case "open_product": {
+          if (action.product?.id) {
+            setRecommendedProduct(action.product as RecommendedProduct);
+          }
+          setOrderCollectionField(null);
+          break;
+        }
+
+        // Start/update order collection overlay
+        case "collect_order_info": {
+          setOrderCollectionField(action.order_field ?? "name");
+          // Store summary when available (review step)
+          if (action.order_summary) {
+            setOrderSummary(action.order_summary as OrderSummaryData);
+          }
+          setRecommendedProduct(null);
+          break;
+        }
+
+        // Order confirmation step — show summary with confirm prompt
+        case "confirm_order": {
+          setOrderCollectionField("review");
+          if (action.order_summary) {
+            setOrderSummary(action.order_summary as OrderSummaryData);
+          }
+          break;
+        }
+
+        // Order placed — clear overlays
+        case "order_placed": {
+          setOrderCollectionField(null);
+          setRecommendedProduct(null);
+          setOrderSummary(null);
+          break;
+        }
+
+        // Add to cart — clear recommendation card (item is in cart now)
+        case "add_to_cart": {
+          setRecommendedProduct(null);
+          break;
+        }
+
+        default:
+          break;
+      }
+    };
+
+    window.addEventListener("salesman:action", handleAction);
+    return () => window.removeEventListener("salesman:action", handleAction);
+  }, []);
+
+  // ── Dispatch actions from widget buttons ──────────────────────────────────
+  // These re-dispatch the same event format so StorefrontContent handles them.
+  const dispatchAction = (action: object) => {
+    window.dispatchEvent(new CustomEvent("salesman:action", { detail: action }));
+  };
 
   return (
     <aside
@@ -233,6 +597,44 @@ export default function SalesmanWidget({
             <div style={{ fontSize: "0.75rem", color: "#4b5563", fontWeight: 500, marginTop: "0.4rem" }}>
               You said: &ldquo;{finalTranscript || currentText}&rdquo;
             </div>
+          )}
+
+          {/* ── Product Recommendation Card ─────────────────────────── */}
+          {recommendedProduct && !orderCollectionField && (
+            <ProductRecommendationCard
+              product={recommendedProduct}
+              primaryColor={primaryColor}
+              onView={() => {
+                dispatchAction({ action: "open_product", product: recommendedProduct });
+              }}
+              onAdd={() => {
+                // Build a minimal CartItem from the recommended product
+                dispatchAction({
+                  action: "add_to_cart",
+                  cart_item: {
+                    product_id: recommendedProduct.id,
+                    product_name: recommendedProduct.name,
+                    image_url: recommendedProduct.image_url,
+                    price: recommendedProduct.price,
+                    base_price: recommendedProduct.price,
+                    quantity: 1,
+                    variant_id: null,
+                    variant_info: null,
+                    available_variants: [],
+                  },
+                });
+                setRecommendedProduct(null);
+              }}
+            />
+          )}
+
+          {/* ── Order Collection Overlay ─────────────────────────────── */}
+          {orderCollectionField && (
+            <OrderCollectionOverlay
+              currentField={orderCollectionField}
+              primaryColor={primaryColor}
+              orderSummary={orderSummary}
+            />
           )}
 
           {/* Waiting / Paused Notice */}
