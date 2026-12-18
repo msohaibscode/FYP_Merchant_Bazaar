@@ -11,83 +11,80 @@ export default function PricingSection() {
     {
       id: "starter",
       name: "Starter Merchant",
-      badge: "Free Forever",
+      badge: "Free forever",
       priceUSD: "$0",
       pricePKR: "Rs 0",
       period: "/ forever",
       description:
-        "Perfect for small vendors and startups ready to launch their first branded digital storefront.",
+        "For independent sellers and startups launching their first branded digital storefront.",
       features: [
-        "1 Branded Digital Storefront",
-        "Dedicated Store URL (.merchantbazaar.com)",
-        "Up to 25 Products & Stock Variants",
-        "Standard Seller Dashboard & Orders",
-        "Basic Conversational AI Sales Support",
-        "Community & Forum Assistance",
+        "1 branded digital storefront",
+        "Dedicated store URL (.merchantbazaar.com)",
+        "Up to 25 products and stock variants",
+        "Seller console and order tracking",
+        "Guest cart and checkout flow",
+        "Community documentation access",
       ],
       popular: false,
-      buttonText: "Start Free Store",
+      buttonText: "Start free store",
     },
     {
       id: "pro",
       name: "Pro Merchant",
-      badge: "Most Popular",
+      badge: "Recommended",
       priceUSD: "$29",
       pricePKR: "Rs 7,999",
       period: "/ month",
       description:
-        "Designed for growing brands that want autonomous real-time voice sales agents and scale.",
+        "For growing retail brands that need unlimited catalog capacity and full customization.",
       features: [
         "Everything in Starter, plus:",
-        "Unlimited Products & Categories",
-        "Autonomous Voice AI Sales Agent",
-        "Zero-Touch Real-Time Voice Ordering",
-        "Brand Policy PDF Knowledge Grounding",
-        "Advanced Analytics & Sales Tracking",
-        "Custom Brand Themes & Color Palettes",
+        "Unlimited products and categories",
+        "Custom brand themes and color palettes",
+        "Cloudinary media asset hosting",
+        "Draft-to-live publishing controls",
+        "Revenue and order analytics",
+        "Priority merchant support",
       ],
       popular: true,
-      buttonText: "Launch Pro Store",
+      buttonText: "Launch pro store",
     },
     {
       id: "enterprise",
-      name: "Enterprise & Scale",
-      badge: "Full Power",
+      name: "Enterprise",
+      badge: "Multi-store",
       priceUSD: "$99",
       pricePKR: "Rs 24,999",
       period: "/ month",
       description:
-        "Tailored for high-volume retail networks, multi-brand merchants, and enterprise requirements.",
+        "For high-volume retail networks, multi-brand operators, and custom integrations.",
       features: [
         "Everything in Pro, plus:",
-        "Multiple Storefronts Management",
-        "Custom AI Voice Persona & Knowledge Base",
-        "Dedicated Low-Latency Voice Channels",
-        "Custom Checkout & Inventory Integrations",
-        "24/7 Dedicated Account Manager & SLA",
-        "Priority Onboarding & Dedicated Setup",
+        "Multiple storefronts management",
+        "Custom domain mapping support",
+        "Dedicated onboarding assistance",
+        "Custom inventory and order exports",
+        "Role-based admin governance",
+        "24/7 SLA support channel",
       ],
       popular: false,
-      buttonText: "Get Enterprise Access",
+      buttonText: "Get enterprise access",
     },
   ];
 
   return (
     <section id="pricing" className="pricing-section">
       <div className="pricing-container">
-        {/* Section Header */}
         <div className="pricing-header">
           <div className="pricing-badge">
-            <span>TRANSPARENT VALUE PLANS</span>
+            <span>Transparent plans</span>
           </div>
-          <h2 className="pricing-title">Simple, Scale-Ready Pricing</h2>
+          <h2 className="pricing-title">Simple, scale-ready pricing</h2>
           <p className="pricing-subtitle">
-            Everything you need to launch, customize, and operate your AI-powered
-            storefront with zero hidden fees.
+            Everything you need to launch, customize, and operate your storefront with zero hidden fees.
           </p>
 
-          {/* Interactive Currency Switcher Toggle */}
-          <div className="pricing-toggle-wrap" role="group" aria-label="Currency Switcher">
+          <div className="pricing-toggle-wrap" role="group" aria-label="Currency switcher">
             <button
               type="button"
               onClick={() => setCurrency("USD")}
@@ -106,7 +103,6 @@ export default function PricingSection() {
           </div>
         </div>
 
-        {/* 3 Pricing Cards Grid */}
         <div className="pricing-grid">
           {plans.map((p) => {
             const price = currency === "USD" ? p.priceUSD : p.pricePKR;
@@ -115,15 +111,11 @@ export default function PricingSection() {
                 key={p.id}
                 className={`pricing-card ${p.popular ? "popular" : ""}`}
               >
-                {p.popular && (
-                  <div className="pricing-popular-tag">
-                    MOST POPULAR
-                  </div>
-                )}
-
                 <div className="pricing-card-header">
                   <h3 className="pricing-plan-name">{p.name}</h3>
-                  <span className="pricing-plan-badge">{p.badge}</span>
+                  <span className={`pricing-plan-badge ${p.popular ? "popular" : ""}`}>
+                    {p.badge}
+                  </span>
                 </div>
 
                 <div className="pricing-price-wrap">
@@ -143,11 +135,11 @@ export default function PricingSection() {
                           viewBox="0 0 24 24"
                           fill="none"
                           stroke="currentColor"
-                          strokeWidth="3"
+                          strokeWidth="2.5"
                           strokeLinecap="round"
                           strokeLinejoin="round"
                         >
-                          <polyline points="20 6 9 17 4 12"></polyline>
+                          <polyline points="20 6 9 17 4 12" />
                         </svg>
                       </div>
                       <span>{feat}</span>
@@ -158,9 +150,7 @@ export default function PricingSection() {
                 <button
                   type="button"
                   onClick={openSignUp}
-                  className={`pricing-cta-btn ${
-                    p.popular ? "popular-btn" : ""
-                  }`}
+                  className={`pricing-card-btn ${p.popular ? "primary" : "secondary"}`}
                 >
                   {p.buttonText}
                 </button>
