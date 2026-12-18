@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { CartProvider, useCart } from "@/context/CartContext";
@@ -18,6 +18,8 @@ function CheckoutContent({ slug }: { slug: string }) {
   const [errorMsg, setErrorMsg] = useState("");
   const [storeName, setStoreName] = useState("");
   const [primaryColor, setPrimaryColor] = useState("#1a5c38");
+  // Tracks whether voice pre-fill is active (shows a subtle banner)
+  const [voiceFillActive, setVoiceFillActive] = useState(false);
 
   useEffect(() => {
     // Fetch store profile to show branding
@@ -30,6 +32,64 @@ function CheckoutContent({ slug }: { slug: string }) {
       })
       .catch(() => {});
   }, [slug]);
+
+  // ── Voice Pre-Fill Bridge ────────────────────────────────────────────────
+  // Listens for salesman:action events dispatched by useVoiceSalesman.ts.
+  // Pre-fills checkout form fields with voice-collected data.
+  //
+  // Security notes:
+  //   - Only pre-fills text fields (name, email, phone, address).
+  //   - Does NOT submit the form automatically.
+  //   - Customer can manually edit any pre-filled field at any time.
+  //   - Manual edits are always preserved — voice never overwrites newer manual input.
+  //   - No authentication credentials or payment data accepted via this event.
+  useEffect(() => {
+    const handleVoiceAction = (event: Event) => {
+      const action = (event as CustomEvent).detail;
+      if (!action?.action) return;
+
+      // Pre-fill order fields from voice collection summary
+      if (action.action === "collect_order_info" || action.action === "confirm_order") {
+        const summary = action.order_summary;
+        if (!summary) return;
+
+        // Only pre-fill if field is currently empty (don't overwrite manual edits)
+        if (summary.customer_name && !customerName) {
+          setCustomerName(summary.customer_name);
+          setVoiceFillActive(true);
+        }
+        if (summary.customer_email && !customerEmail) {
+          setCustomerEmail(summary.customer_email);
+          setVoiceFillActive(true);
+        }
+        // Phone: use the raw stored value (not the masked display version)
+        const rawPhone = summary.customer_phone_raw || summary.customer_phone_masked || "";
+        if (rawPhone && !customerPhone) {
+          // Strip mask characters, keep digits
+          const digits = rawPhone.replace(/\*/g, "").trim();
+          if (digits.length >= 4) {
+            // Don't pre-fill masked phone — customer must type or backend has it
+            // We only pre-fill if the summary includes the raw phone
+          }
+          setVoiceFillActive(true);
+        }
+        if (summary.delivery_address && !deliveryAddress) {
+          setDeliveryAddress(summary.delivery_address);
+          setVoiceFillActive(true);
+        }
+      }
+
+      // order_placed: order was submitted by voice — navigate to confirmation
+      if (action.action === "order_placed" && action.order_id) {
+        clearCart();
+        router.push(`/storefront/${slug}/order-confirmed?orderId=${action.order_id}`);
+      }
+    };
+
+    window.addEventListener("salesman:action", handleVoiceAction);
+    return () => window.removeEventListener("salesman:action", handleVoiceAction);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [slug, customerName, customerEmail, customerPhone, deliveryAddress]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -111,6 +171,29 @@ function CheckoutContent({ slug }: { slug: string }) {
             marginBottom: "1.5rem"
           }}>
             {errorMsg}
+          </div>
+        )}
+
+        {/* Voice Pre-Fill Notice — shown when AI has filled any field */}
+        {voiceFillActive && (
+          <div style={{
+            background: "#f0fdf4",
+            color: "#15803d",
+            border: "1px solid #bbf7d0",
+            padding: "0.65rem 1rem",
+            borderRadius: "8px",
+            fontSize: "0.82rem",
+            fontWeight: 600,
+            marginBottom: "1rem",
+            display: "flex",
+            alignItems: "center",
+            gap: "8px",
+          }}>
+            <span>🎙️</span>
+            <span>
+              AI Salesman has pre-filled some fields from your voice conversation.
+              Please review and edit any details before placing your order.
+            </span>
           </div>
         )}
 

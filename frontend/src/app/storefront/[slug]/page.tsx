@@ -1,8 +1,8 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef, useCallback } from "react";
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import { CartProvider, useCart } from "@/context/CartContext";
 import CartDrawer from "@/components/storefront/CartDrawer";
 import ProductQuickView from "@/components/storefront/ProductQuickView";
@@ -59,6 +59,7 @@ interface StoreProfile {
 
 function StorefrontContent({ slug }: { slug: string }) {
   const { totalItems, addItem } = useCart();
+  const router = useRouter();
   const [store, setStore] = useState<StoreProfile | null>(null);
   const [categories, setCategories] = useState<Category[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
@@ -70,9 +71,150 @@ function StorefrontContent({ slug }: { slug: string }) {
   const [isCartOpen, setIsCartOpen] = useState(false);
   const [quickViewProduct, setQuickViewProduct] = useState<Product | null>(null);
 
+  // ── Voice Navigation State ───────────────────────────────────────────────
+  // Tracks which product card is currently highlighted by the AI salesman.
+  // Uses product ID (not position) for stability across re-renders.
+  const [highlightedProductId, setHighlightedProductId] = useState<string | null>(null);
+  // Deduplication ref: prevents the same action firing twice within 2 seconds
+  const lastActionRef = useRef<{ key: string; ts: number } | null>(null);
+  // Ref to the product grid container for scroll-to-product operations
+  const productGridRef = useRef<HTMLDivElement | null>(null);
+
   useEffect(() => {
     loadStorefront();
   }, [slug]);
+
+  // ── Voice Navigation Action Bridge ──────────────────────────────────────
+  // Listens for structured actions dispatched by useVoiceSalesman.ts after
+  // the backend returns a tool_call in SalesmanChatResponse.
+  //
+  // Security contract:
+  //   - store_id is NEVER read from the action payload.
+  //   - product IDs from the backend payload are used directly — they were
+  //     already validated against store_id on the server before being sent.
+  //   - No arbitrary JS, DOM selectors, or external URLs are accepted.
+  //   - All cart mutations go through CartContext.addItem (existing logic).
+  //   - All navigation uses Next.js router (existing routing).
+  //   - Idempotency: same action+target within 2s is silently ignored.
+  useEffect(() => {
+    const handleSalesmanAction = (event: Event) => {
+      const action = (event as CustomEvent).detail;
+      if (!action?.action) return;
+
+      // ── Idempotency guard ─────────────────────────────────────────────
+      const actionKey = `${action.action}:${action.product?.id ?? action.products?.length ?? action.cart_item?.product_id ?? action.order_id ?? ""}`;
+      const now = Date.now();
+      if (lastActionRef.current?.key === actionKey && now - lastActionRef.current.ts < 2000) {
+        return; // Duplicate action within 2s — ignore
+      }
+      lastActionRef.current = { key: actionKey, ts: now };
+
+      // ── Action Dispatcher ─────────────────────────────────────────────
+      switch (action.action) {
+
+        // Filter products: update the product grid with AI-search results.
+        // These products were already fetched + validated server-side.
+        case "filter_products": {
+          if (Array.isArray(action.products)) {
+            setProducts(action.products as Product[]);
+            // Clear category highlight since AI applied its own filters
+            setSelectedCategory("");
+            setHighlightedProductId(null);
+            // Scroll to product grid smoothly
+            setTimeout(() => {
+              productGridRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+            }, 150);
+          }
+          break;
+        }
+
+        // Open product detail modal for a specific product.
+        // Verified: product.id must be present before opening.
+        case "open_product": {
+          const p = action.product as Product | undefined;
+          if (p?.id) {
+            setQuickViewProduct(p);
+            setHighlightedProductId(p.id);
+          }
+          break;
+        }
+
+        // Add validated cart item to CartContext.
+        // Validation (product exists, in stock, correct store) already done
+        // server-side in add_to_cart_validate(). Frontend uses CartContext.
+        case "add_to_cart": {
+          const item = action.cart_item;
+          if (item?.product_id && item?.price != null) {
+            addItem({
+              product_id: item.product_id,
+              product_name: item.product_name || "",
+              image_url: item.image_url || null,
+              base_price: item.base_price ?? item.price,
+              price: item.price,
+              quantity: item.quantity ?? 1,
+              variant_id: item.variant_id,
+              variant_info: item.variant_info,
+              available_variants: item.available_variants,
+            });
+            setIsCartOpen(true);
+          }
+          break;
+        }
+
+        // Navigate to checkout using existing Next.js router.
+        case "go_to_checkout": {
+          router.push(`/storefront/${slug}/checkout`);
+          break;
+        }
+
+        // Open the cart drawer.
+        case "open_cart": {
+          setIsCartOpen(true);
+          break;
+        }
+
+        // Navigate to order-confirmed page after voice order placement.
+        // order_id comes from voice_order_service.confirm_and_submit().
+        case "order_placed": {
+          if (action.order_id) {
+            // Clear cart — order was placed
+            // (CartContext.clearCart called by checkout page, but do it here too for voice flow)
+            setIsCartOpen(false);
+            router.push(`/storefront/${slug}/order-confirmed?orderId=${action.order_id}`);
+          }
+          break;
+        }
+
+        // Highlight a specific product card — scroll it into view and add
+        // a temporary visual indicator.
+        case "highlight_product": {
+          const targetId = action.product?.id;
+          if (targetId) {
+            setHighlightedProductId(targetId);
+            setTimeout(() => {
+              const el = document.querySelector(`[data-product-id="${targetId}"]`);
+              if (el) {
+                el.scrollIntoView({ behavior: "smooth", block: "center" });
+              }
+            }, 100);
+            // Auto-remove highlight after 5 seconds
+            setTimeout(() => setHighlightedProductId(null), 5000);
+          }
+          break;
+        }
+
+        // collect_order_info, confirm_order, get_policy:
+        // These are handled entirely inside SalesmanWidget UI — no storefront
+        // state changes needed.
+        default:
+          break;
+      }
+    };
+
+    window.addEventListener("salesman:action", handleSalesmanAction);
+    return () => window.removeEventListener("salesman:action", handleSalesmanAction);
+  }, [slug, addItem, router]);
+  // Note: addItem and router are stable references — no infinite loop risk.
 
   const loadStorefront = async () => {
     try {
@@ -337,27 +479,35 @@ function StorefrontContent({ slug }: { slug: string }) {
             </p>
           </div>
         ) : (
-          <div style={{
-            display: "grid",
-            gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))",
-            gap: "1.75rem"
-          }}>
+          <div
+            ref={productGridRef}
+            style={{
+              display: "grid",
+              gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))",
+              gap: "1.75rem"
+            }}
+          >
             {products.map((prod) => {
               const numericPrice = typeof prod.price === "string" ? parseFloat(prod.price) : prod.price;
               const hasVariants = prod.variants && prod.variants.length > 0;
+              const isHighlighted = highlightedProductId === prod.id;
 
               return (
                 <div
                   key={prod.id}
+                  data-product-id={prod.id}
                   style={{
                     backgroundColor: "#ffffff",
                     borderRadius: "14px",
-                    border: "1px solid #e5e7eb",
+                    border: isHighlighted ? "2px solid #1a5c38" : "1px solid #e5e7eb",
                     overflow: "hidden",
                     display: "flex",
                     flexDirection: "column",
-                    boxShadow: "0 1px 3px rgba(0,0,0,0.05)",
-                    transition: "transform 0.15s ease, box-shadow 0.15s ease"
+                    boxShadow: isHighlighted
+                      ? "0 0 0 3px rgba(26,92,56,0.18), 0 4px 16px rgba(26,92,56,0.12)"
+                      : "0 1px 3px rgba(0,0,0,0.05)",
+                    transition: "transform 0.15s ease, box-shadow 0.15s ease, border-color 0.2s ease",
+                    position: "relative",
                   }}
                 >
                   {/* Thumbnail */}
@@ -407,6 +557,25 @@ function StorefrontContent({ slug }: { slug: string }) {
 
                   {/* Body */}
                   <div style={{ padding: "1.25rem", flex: 1, display: "flex", flexDirection: "column" }}>
+                    {/* AI Recommended badge — only shown when this product is highlighted */}
+                    {isHighlighted && (
+                      <div style={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: "4px",
+                        backgroundColor: "#f0fdf4",
+                        border: "1px solid #bbf7d0",
+                        borderRadius: "6px",
+                        padding: "2px 8px",
+                        fontSize: "0.68rem",
+                        fontWeight: 700,
+                        color: "#15803d",
+                        marginBottom: "0.5rem",
+                        width: "fit-content",
+                      }}>
+                        ✦ AI Recommended
+                      </div>
+                    )}
                     <h3
                       onClick={() => setQuickViewProduct(prod)}
                       style={{
