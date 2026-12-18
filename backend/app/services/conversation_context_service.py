@@ -92,6 +92,8 @@ class StoreSessionContext:
     last_activity: float = field(default_factory=time.time)
     max_turns: int = 6  # Sliding window of last completed turns
     customer_name: Optional[str] = None
+    # Phase R-3: Shopping context — tracks customer's active requirements
+    shopping_requirements: Optional[Any] = None  # ShoppingRequirements from shopping_context.py
 
     def touch(self):
         self.last_activity = time.time()
