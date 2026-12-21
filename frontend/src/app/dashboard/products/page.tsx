@@ -137,10 +137,11 @@ export default function ProductsPage() {
               gap: "0.45rem",
               padding: "0.55rem 1.15rem",
               borderRadius: "8px",
-              backgroundColor: "#1a5c38",
-              color: "#ffffff",
+              backgroundColor: "#F5B700",
+              border: "1px solid #E0A400",
+              color: "#111827",
               fontSize: "0.875rem",
-              fontWeight: 700,
+              fontWeight: 600,
               textDecoration: "none"
             }}
           >
@@ -173,10 +174,11 @@ export default function ProductsPage() {
               style={{
                 display: "inline-block",
                 padding: "0.6rem 1.25rem",
-                backgroundColor: "#1a5c38",
-                color: "#ffffff",
+                backgroundColor: "#F5B700",
+                border: "1px solid #E0A400",
+                color: "#111827",
                 borderRadius: "8px",
-                fontWeight: 700,
+                fontWeight: 600,
                 textDecoration: "none",
                 fontSize: "0.9rem"
               }}

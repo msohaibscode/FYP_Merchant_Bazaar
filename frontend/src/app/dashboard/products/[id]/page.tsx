@@ -196,8 +196,9 @@ export default function EditProductPage() {
           href="/dashboard/products"
           style={{
             padding: "0.6rem 1.25rem",
-            background: "#1a5c38",
-            color: "#ffffff",
+            background: "#F5B700",
+            border: "1px solid #E0A400",
+            color: "#111827",
             borderRadius: "8px",
             textDecoration: "none",
             fontWeight: 600,
@@ -224,7 +225,7 @@ export default function EditProductPage() {
         </div>
         <Link
           href="/dashboard/products"
-          style={{ fontSize: "0.875rem", color: "#1a5c38", fontWeight: 600, textDecoration: "none" }}
+          style={{ fontSize: "0.875rem", color: "#D97706", fontWeight: 600, textDecoration: "none" }}
         >
           &larr; Back to Products
         </Link>
@@ -498,11 +499,11 @@ export default function EditProductPage() {
             style={{
               padding: "0.6rem 1.5rem",
               borderRadius: "8px",
-              backgroundColor: "#1a5c38",
-              color: "#ffffff",
-              fontWeight: 700,
+              backgroundColor: "#F5B700",
+              border: "1px solid #E0A400",
+              color: "#111827",
+              fontWeight: 600,
               fontSize: "0.875rem",
-              border: "none",
               cursor: saving ? "not-allowed" : "pointer",
             }}
           >

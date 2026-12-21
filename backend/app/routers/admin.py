@@ -1,3 +1,4 @@
+from datetime import datetime, timedelta
 from typing import List, Optional
 from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -36,6 +37,7 @@ class AdminUserResponse(BaseModel):
     email: str
     role: str
     is_active: bool
+    is_pending: bool = False
     store_name: Optional[str] = None
     created_at: str
 
@@ -153,6 +155,7 @@ def get_all_users(
             email=u.email,
             role="seller",
             is_active=u.is_active,
+            is_pending=(not u.is_active) and abs((u.updated_at - u.created_at).total_seconds()) < 2,
             store_name=u.store.name if u.store else None,
             created_at=u.created_at.isoformat(),
         )
@@ -176,6 +179,7 @@ def update_user_status(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Cannot modify Super Admin account")
 
     user.is_active = data.is_active
+    user.updated_at = max(datetime.utcnow(), user.created_at + timedelta(seconds=10))
     db.commit()
     db.refresh(user)
 

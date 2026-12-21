@@ -121,11 +121,11 @@ export default function SellerOverviewPage() {
         }}
       >
         <div>
-          <div className="seller-hero-badge-wrap" style={{ display: "flex", alignItems: "center", gap: "0.6rem", marginBottom: "0.45rem", flexWrap: "wrap" }}>
+          <div className="seller-hero-badge-wrap" style={{ display: "flex", alignItems: "center", gap: "0.55rem", marginBottom: "0.4rem", flexWrap: "wrap" }}>
             <span style={{
               fontSize: "0.72rem",
               fontWeight: 600,
-              padding: "0.2rem 0.6rem",
+              padding: "0.18rem 0.55rem",
               borderRadius: "9999px",
               backgroundColor: isPublished ? "#ecfdf5" : "#f3f4f6",
               color: isPublished ? "#065f46" : "#4b5563",
@@ -135,60 +135,63 @@ export default function SellerOverviewPage() {
               whiteSpace: "nowrap"
             }}>
               <span style={{ width: "6px", height: "6px", borderRadius: "50%", backgroundColor: isPublished ? "#10b981" : "#9ca3af" }} />
-              <span>{isPublished ? "Live storefront" : "Draft mode"}</span>
+              <span>{isPublished ? "Live" : "Draft"}</span>
             </span>
-            <span style={{ fontSize: "0.82rem", color: "#6b7280" }}>
-              {isPublished ? "Publicly accessible and accepting orders" : "Only visible to you while configuring"}
+            <span style={{ fontSize: "0.8rem", color: "#6b7280", wordBreak: "break-all" }}>
+              {storeSlug ? `${storeSlug}.merchantbazaar.com` : "Subdomain pending"}
             </span>
           </div>
 
-          <h1 style={{ fontSize: "1.65rem", fontWeight: 700, color: "#111827", margin: 0, letterSpacing: "-0.02em" }}>
+          <h1 style={{ fontSize: "clamp(1.35rem, 2.6vw, 1.65rem)", fontWeight: 700, color: "#111827", margin: 0, letterSpacing: "-0.02em" }}>
             {store?.name || "My Store"}
           </h1>
         </div>
 
         {/* Action Buttons */}
-        <div className="hero-action-dock" style={{ display: "flex", gap: "0.75rem", flexWrap: "wrap", alignItems: "center" }}>
+        <div className="hero-action-dock" style={{ display: "flex", gap: "0.65rem", flexWrap: "wrap", alignItems: "center" }}>
           <button
             onClick={handleViewStore}
+            className="seller-hero-btn"
             style={{
               display: "inline-flex",
               alignItems: "center",
-              gap: "0.45rem",
-              padding: "0.65rem 1.25rem",
+              justifyContent: "center",
+              gap: "0.4rem",
+              padding: "0.6rem 1.05rem",
               borderRadius: "8px",
               backgroundColor: "#ffffff",
               color: "#111827",
-              border: "1.5px solid #d1d5db",
-              fontWeight: 700,
-              fontSize: "0.875rem",
+              border: "1px solid #d1d5db",
+              fontWeight: 600,
+              fontSize: "0.85rem",
               cursor: "pointer",
-              boxShadow: "0 1px 2px rgba(0,0,0,0.05)",
-              transition: "all 0.15s ease",
+              whiteSpace: "nowrap",
             }}
           >
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
               <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
               <circle cx="12" cy="12" r="3" />
             </svg>
-            <span>View Your Publish Store</span>
+            <span>View Store</span>
           </button>
 
           <Link
             href="/dashboard/products/new"
+            className="seller-hero-btn"
             style={{
               display: "inline-flex",
               alignItems: "center",
-              gap: "0.45rem",
-              padding: "0.65rem 1.25rem",
+              justifyContent: "center",
+              gap: "0.4rem",
+              padding: "0.6rem 1.1rem",
               borderRadius: "8px",
               backgroundColor: "#F5B700",
               border: "1px solid #E0A400",
               color: "#111827",
-              fontWeight: 700,
-              fontSize: "0.875rem",
+              fontWeight: 600,
+              fontSize: "0.85rem",
               textDecoration: "none",
-              boxShadow: "0 2px 6px rgba(245, 183, 0, 0.25)"
+              whiteSpace: "nowrap",
             }}
           >
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
@@ -423,18 +426,17 @@ export default function SellerOverviewPage() {
               onClick={() => setShowPublishPopup(false)}
               style={{
                 width: "100%",
-                padding: "0.85rem",
-                borderRadius: "14px",
-                backgroundColor: "#1a5c38",
-                color: "#ffffff",
-                fontWeight: 700,
-                fontSize: "0.95rem",
-                border: "none",
+                padding: "0.8rem",
+                borderRadius: "10px",
+                backgroundColor: "#F5B700",
+                border: "1px solid #E0A400",
+                color: "#111827",
+                fontWeight: 600,
+                fontSize: "0.9rem",
                 cursor: "pointer",
-                boxShadow: "0 4px 14px rgba(26, 92, 56, 0.3)"
               }}
             >
-              Got It
+              Got it
             </button>
           </div>
         </div>
@@ -473,28 +475,27 @@ export default function SellerOverviewPage() {
           >
             <div
               style={{
-                width: "64px",
-                height: "64px",
-                borderRadius: "20px",
-                backgroundColor: "#ecfdf5",
-                color: "#1a5c38",
+                width: "52px",
+                height: "52px",
+                borderRadius: "14px",
+                backgroundColor: "#FEF3C7",
+                color: "#D97706",
                 display: "flex",
                 alignItems: "center",
                 justifyContent: "center",
-                margin: "0 auto 1.25rem auto",
-                boxShadow: "0 4px 12px rgba(26, 92, 56, 0.15)",
+                margin: "0 auto 1.15rem auto",
               }}
             >
-              <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
                 <path d="M12 20h9" />
                 <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z" />
               </svg>
             </div>
-            <h3 style={{ fontSize: "1.35rem", fontWeight: 800, color: "#0f172a", marginBottom: "0.6rem", letterSpacing: "-0.02em" }}>
-              Customize Your Store First
+            <h3 style={{ fontSize: "1.25rem", fontWeight: 700, color: "#111827", marginBottom: "0.5rem", letterSpacing: "-0.02em" }}>
+              Customize your store first
             </h3>
-            <p style={{ fontSize: "0.925rem", color: "#64748b", marginBottom: "1.75rem", lineHeight: 1.6 }}>
-              Welcome to Merchant Bazaar! Before your store can go live, please set up your store branding — upload your logo, choose brand colors, and add a hero banner.
+            <p style={{ fontSize: "0.9rem", color: "#4B5563", marginBottom: "1.5rem", lineHeight: 1.55 }}>
+              Upload your store logo, choose your brand colors, and add a hero banner before publishing your storefront.
             </p>
             <Link
               href="/dashboard/store/customize"
@@ -510,14 +511,14 @@ export default function SellerOverviewPage() {
                 justifyContent: "center",
                 gap: "0.5rem",
                 width: "100%",
-                padding: "0.85rem 1.5rem",
-                borderRadius: "14px",
-                backgroundColor: "#1a5c38",
-                color: "#ffffff",
-                fontWeight: 700,
-                fontSize: "0.95rem",
+                padding: "0.8rem 1.25rem",
+                borderRadius: "10px",
+                backgroundColor: "#F5B700",
+                border: "1px solid #E0A400",
+                color: "#111827",
+                fontWeight: 600,
+                fontSize: "0.9rem",
                 textDecoration: "none",
-                boxShadow: "0 4px 14px rgba(26, 92, 56, 0.3)",
               }}
             >
               <span>Customize Store Now</span>

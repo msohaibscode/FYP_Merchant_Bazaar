@@ -399,12 +399,12 @@ export default function NewProductPage() {
             style={{
               padding: "0.6rem 1.5rem",
               borderRadius: "8px",
-              backgroundColor: "#1a5c38",
-              color: "#ffffff",
-              fontWeight: 700,
+              backgroundColor: "#F5B700",
+              border: "1px solid #E0A400",
+              color: "#111827",
+              fontWeight: 600,
               fontSize: "0.875rem",
-              border: "none",
-              cursor: "pointer"
+              cursor: saving ? "not-allowed" : "pointer"
             }}
           >
             {saving ? "Saving Product..." : "Save Product"}

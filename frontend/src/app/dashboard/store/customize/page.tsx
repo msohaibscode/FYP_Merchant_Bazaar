@@ -466,12 +466,12 @@ export default function StoreCustomizePage() {
             style={{
               padding: "0.6rem 1.5rem",
               borderRadius: "8px",
-              backgroundColor: "#1a5c38",
-              color: "#ffffff",
-              fontWeight: 700,
+              backgroundColor: "#F5B700",
+              border: "1px solid #E0A400",
+              color: "#111827",
+              fontWeight: 600,
               fontSize: "0.875rem",
-              border: "none",
-              cursor: "pointer"
+              cursor: saving ? "not-allowed" : "pointer"
             }}
           >
             {saving ? "Saving Changes..." : "Save Changes"}
@@ -511,28 +511,27 @@ export default function StoreCustomizePage() {
           >
             <div
               style={{
-                width: "60px",
-                height: "60px",
-                borderRadius: "20px",
-                backgroundColor: "#ecfdf5",
-                color: "#1a5c38",
+                width: "52px",
+                height: "52px",
+                borderRadius: "14px",
+                backgroundColor: "#FEF3C7",
+                color: "#D97706",
                 display: "flex",
                 alignItems: "center",
                 justifyContent: "center",
-                margin: "0 auto 1.25rem auto",
-                boxShadow: "0 4px 12px rgba(26, 92, 56, 0.15)",
+                margin: "0 auto 1.15rem auto",
               }}
             >
-              <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+              <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                 <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
                 <polyline points="22 4 12 14.01 9 11.01" />
               </svg>
             </div>
-            <h3 style={{ fontSize: "1.3rem", fontWeight: 800, color: "#0f172a", marginBottom: "0.5rem", letterSpacing: "-0.02em" }}>
-              Branding Saved! Live Your Store
+            <h3 style={{ fontSize: "1.25rem", fontWeight: 700, color: "#111827", marginBottom: "0.5rem", letterSpacing: "-0.02em" }}>
+              Branding saved
             </h3>
-            <p style={{ fontSize: "0.925rem", color: "#64748b", marginBottom: "1.75rem", lineHeight: 1.6 }}>
-              Your new store settings and colors have been saved. Your store has been placed in draft mode so you can review changes. Click below to re-publish and push your new look live!
+            <p style={{ fontSize: "0.9rem", color: "#4B5563", marginBottom: "1.5rem", lineHeight: 1.55 }}>
+              Your new store settings and colors are saved in draft mode. Publish now to push your updated storefront live.
             </p>
             <button
               type="button"
@@ -544,15 +543,14 @@ export default function StoreCustomizePage() {
                 justifyContent: "center",
                 gap: "0.5rem",
                 width: "100%",
-                padding: "0.85rem 1.5rem",
-                borderRadius: "14px",
-                backgroundColor: "#1a5c38",
-                color: "#ffffff",
-                fontWeight: 700,
-                fontSize: "0.95rem",
-                border: "none",
+                padding: "0.8rem 1.25rem",
+                borderRadius: "10px",
+                backgroundColor: "#F5B700",
+                border: "1px solid #E0A400",
+                color: "#111827",
+                fontWeight: 600,
+                fontSize: "0.9rem",
                 cursor: "pointer",
-                boxShadow: "0 4px 14px rgba(26, 92, 56, 0.3)",
               }}
             >
               <span>{publishing ? "Publishing Store..." : "Live Your Store Now"}</span>

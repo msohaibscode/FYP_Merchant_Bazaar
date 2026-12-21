@@ -39,6 +39,7 @@ interface AdminUser {
   email: string;
   role: string;
   is_active: boolean;
+  is_pending?: boolean;
   store_name?: string | null;
   created_at: string;
 }
@@ -65,9 +66,9 @@ export default function AdminDashboardPage() {
     }
   }, [user, isAdmin, isLoading, router]);
 
-  const fetchData = useCallback(async () => {
+  const fetchData = useCallback(async (silent = false) => {
     try {
-      setLoadingData(true);
+      if (!silent) setLoadingData(true);
       const [statsRes, storesRes, usersRes] = await Promise.all([
         api.get("/admin/stats"),
         api.get("/admin/stores"),
@@ -77,16 +78,35 @@ export default function AdminDashboardPage() {
       setStores(storesRes.data);
       setUsers(usersRes.data);
     } catch (err) {
-      console.error("Failed to load admin platform data:", err);
+      if (!silent) console.error("Failed to load admin platform data:", err);
     } finally {
-      setLoadingData(false);
+      if (!silent) setLoadingData(false);
     }
   }, []);
 
   useEffect(() => {
     if (user && isAdmin) {
-      fetchData();
+      fetchData(false);
     }
+  }, [user, isAdmin, fetchData]);
+
+  // Silent live auto-sync so newly signed-up merchants/stores appear smoothly without manual refresh
+  useEffect(() => {
+    if (!user || !isAdmin) return;
+
+    const interval = setInterval(() => {
+      if (document.visibilityState === "visible") {
+        fetchData(true);
+      }
+    }, 5000);
+
+    const handleFocus = () => fetchData(true);
+    window.addEventListener("focus", handleFocus);
+
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener("focus", handleFocus);
+    };
   }, [user, isAdmin, fetchData]);
 
   useEffect(() => {
@@ -121,7 +141,7 @@ export default function AdminDashboardPage() {
       setActionNotice(null);
       const res = await api.put(`/admin/users/${userId}/status`, { is_active: nextActive });
       setUsers((prev) =>
-        prev.map((u) => (u.id === userId ? { ...u, is_active: nextActive } : u))
+        prev.map((u) => (u.id === userId ? { ...u, is_active: nextActive, is_pending: false } : u))
       );
       const emailSent = Boolean(res.data?.email_sent);
       const emailNote = res.data?.email_note || "";
@@ -672,10 +692,10 @@ export default function AdminDashboardPage() {
                             fontWeight: 600,
                             padding: "0.2rem 0.55rem",
                             borderRadius: "9999px",
-                            backgroundColor: u.is_active ? "#ecfdf5" : "#fee2e2",
-                            color: u.is_active ? "#065f46" : "#991b1b"
+                            backgroundColor: u.is_active ? "#ecfdf5" : u.is_pending ? "#FEF3C7" : "#fee2e2",
+                            color: u.is_active ? "#065f46" : u.is_pending ? "#92400E" : "#991b1b"
                           }}>
-                            {u.is_active ? "Active" : "Suspended"}
+                            {u.is_active ? "Active" : u.is_pending ? "Waiting" : "Suspended"}
                           </span>
                         </td>
                         <td style={{ padding: "0.9rem 1rem", color: "#6b7280", fontSize: "0.8rem", fontVariantNumeric: "tabular-nums" }}>
@@ -748,11 +768,11 @@ export default function AdminDashboardPage() {
                         fontWeight: 600,
                         padding: "0.2rem 0.55rem",
                         borderRadius: "9999px",
-                        backgroundColor: u.is_active ? "#ecfdf5" : "#fee2e2",
-                        color: u.is_active ? "#065f46" : "#991b1b",
+                        backgroundColor: u.is_active ? "#ecfdf5" : u.is_pending ? "#FEF3C7" : "#fee2e2",
+                        color: u.is_active ? "#065f46" : u.is_pending ? "#92400E" : "#991b1b",
                         flexShrink: 0
                       }}>
-                        {u.is_active ? "Active" : "Suspended"}
+                        {u.is_active ? "Active" : u.is_pending ? "Waiting" : "Suspended"}
                       </span>
                     </div>
                     <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "0.5rem", fontSize: "0.78rem", color: "#4b5563", marginTop: "0.65rem", paddingTop: "0.6rem", borderTop: "1px solid #e5e7eb" }}>

@@ -124,10 +124,10 @@ export default function SellerOrdersPage() {
               style={{
                 padding: "0.45rem 1rem",
                 borderRadius: "8px",
-                border: statusFilter === tab.value ? "2px solid #1a5c38" : "1px solid #d1d5db",
-                backgroundColor: statusFilter === tab.value ? "#ecfdf5" : "#ffffff",
-                color: statusFilter === tab.value ? "#1a5c38" : "#4b5563",
-                fontWeight: 700,
+                border: statusFilter === tab.value ? "1.5px solid #E0A400" : "1px solid #d1d5db",
+                backgroundColor: statusFilter === tab.value ? "#FEF3C7" : "#ffffff",
+                color: statusFilter === tab.value ? "#111827" : "#4b5563",
+                fontWeight: 600,
                 fontSize: "0.85rem",
                 cursor: "pointer",
                 whiteSpace: "nowrap"

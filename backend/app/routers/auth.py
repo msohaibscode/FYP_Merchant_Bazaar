@@ -1,3 +1,4 @@
+from datetime import datetime
 import hmac
 from fastapi import APIRouter, Depends, HTTPException, status, Request
 from sqlalchemy.orm import Session
@@ -60,11 +61,14 @@ def register_seller(
         )
 
     # 3. Create User record (pending Super Admin approval)
+    now = datetime.utcnow()
     new_user = User(
         name=req.name.strip(),
         email=req.email.lower().strip(),
         hashed_password=hash_password(req.password),
         is_active=False,
+        created_at=now,
+        updated_at=now,
     )
     db.add(new_user)
     db.flush()  # Populates new_user.id for FK

@@ -37,11 +37,11 @@ export default function PendingApprovalPage() {
         return;
       }
       if (manual) {
-        setStatusMessage("Your account is still waiting for Super Admin approval.");
+        setStatusMessage("Still awaiting Super Admin approval. You will receive an email once activated.");
       }
     } catch {
       if (manual) {
-        setStatusMessage("Unable to check status right now. Please try again.");
+        setStatusMessage("Unable to verify status right now. Please try again.");
       }
     } finally {
       setChecking(false);
@@ -59,6 +59,20 @@ export default function PendingApprovalPage() {
       return;
     }
     checkApprovalStatus(false);
+
+    const interval = setInterval(() => {
+      if (document.visibilityState === "visible") {
+        checkApprovalStatus(false);
+      }
+    }, 5000);
+
+    const handleFocus = () => checkApprovalStatus(false);
+    window.addEventListener("focus", handleFocus);
+
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener("focus", handleFocus);
+    };
   }, [user, isLoading, isAdmin, router, checkApprovalStatus]);
 
   return (
@@ -66,91 +80,146 @@ export default function PendingApprovalPage() {
       minHeight: "100dvh",
       backgroundColor: "#F8FAFC",
       display: "flex",
-      alignItems: "center",
-      justifyContent: "center",
-      padding: "1.5rem",
+      flexDirection: "column",
       fontFamily: "var(--font-jakarta), var(--font-inter), sans-serif",
     }}>
-      <div style={{
-        width: "100%",
-        maxWidth: "480px",
+      {/* Quiet Top Bar */}
+      <header style={{
         backgroundColor: "#FFFFFF",
-        border: "1px solid #E5E7EB",
-        borderRadius: "20px",
-        padding: "2.25rem 2rem",
-        textAlign: "center",
-        boxShadow: "0 20px 44px -18px rgba(15, 23, 42, 0.1)",
+        borderBottom: "1px solid #E5E7EB",
+        padding: "0.85rem 1.75rem",
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "space-between",
       }}>
-        <Link href="/" style={{ display: "inline-flex", alignItems: "center", gap: "0.55rem", textDecoration: "none", marginBottom: "1.5rem" }}>
-          <Image src="/brand-logo.png" alt="Merchant Bazaar" width={66} height={44} style={{ width: "auto", height: "42px", objectFit: "contain" }} unoptimized />
-          <span style={{ fontSize: "1.25rem", fontWeight: 700, color: "#111827", letterSpacing: "-0.025em" }}>
+        <Link href="/" style={{ display: "inline-flex", alignItems: "center", gap: "0.55rem", textDecoration: "none" }}>
+          <Image src="/brand-logo.png" alt="Merchant Bazaar" width={60} height={40} style={{ width: "auto", height: "38px", objectFit: "contain" }} unoptimized />
+          <span style={{ fontSize: "1.15rem", fontWeight: 700, color: "#111827", letterSpacing: "-0.025em" }}>
             Merchant<span style={{ color: "#F5B700" }}>Bazaar</span>
           </span>
         </Link>
 
+        <button
+          type="button"
+          onClick={logout}
+          style={{
+            padding: "0.45rem 0.9rem",
+            borderRadius: "8px",
+            border: "1px solid #E5E7EB",
+            backgroundColor: "#FFFFFF",
+            color: "#374151",
+            fontSize: "0.825rem",
+            fontWeight: 600,
+            cursor: "pointer",
+          }}
+        >
+          Sign Out
+        </button>
+      </header>
+
+      {/* Main Content */}
+      <main style={{
+        flex: 1,
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        padding: "2rem 1.25rem",
+      }}>
         <div style={{
-          display: "inline-flex",
-          alignItems: "center",
-          gap: "0.45rem",
-          padding: "0.3rem 0.85rem",
-          borderRadius: "9999px",
-          backgroundColor: "#FEF3C7",
-          color: "#92400E",
-          fontSize: "0.78rem",
-          fontWeight: 600,
-          marginBottom: "1rem",
+          width: "100%",
+          maxWidth: "520px",
+          backgroundColor: "#FFFFFF",
+          border: "1px solid #E5E7EB",
+          borderRadius: "16px",
+          padding: "2rem",
         }}>
-          <span style={{ width: "7px", height: "7px", borderRadius: "50%", backgroundColor: "#F5B700" }} />
-          <span>Waiting for Admin Approval</span>
-        </div>
+          <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", marginBottom: "1rem" }}>
+            <span style={{ width: "8px", height: "8px", borderRadius: "50%", backgroundColor: "#F5B700" }} />
+            <span style={{ fontSize: "0.8125rem", fontWeight: 600, color: "#4B5563" }}>
+              Pending admin approval
+            </span>
+          </div>
 
-        <h1 style={{ fontSize: "1.5rem", fontWeight: 700, color: "#111827", margin: "0 0 0.65rem 0", letterSpacing: "-0.02em" }}>
-          Your store account is under review
-        </h1>
+          <h1 style={{ fontSize: "1.5rem", fontWeight: 700, color: "#111827", margin: "0 0 0.5rem 0", letterSpacing: "-0.02em" }}>
+            Your store account is under review
+          </h1>
 
-        <p style={{ fontSize: "0.925rem", lineHeight: 1.6, color: "#4B5563", margin: "0 0 1.25rem 0" }}>
-          Your merchant registration has been received. Once the Super Admin activates your account, you will receive an email confirmation and your Seller Dashboard will open automatically.
-        </p>
+          <p style={{ fontSize: "0.9rem", lineHeight: 1.6, color: "#4B5563", margin: "0 0 1.5rem 0" }}>
+            Your registration is complete. Once the Super Admin activates your account, we will send an email confirmation and unlock your Seller Dashboard.
+          </p>
 
-        {profile && (
+          {/* 3-Step Progress */}
           <div style={{
+            display: "flex",
+            flexDirection: "column",
+            gap: "0.65rem",
+            padding: "1rem",
+            borderRadius: "12px",
             backgroundColor: "#F8FAFC",
             border: "1px solid #E5E7EB",
-            borderRadius: "12px",
-            padding: "0.9rem 1rem",
-            marginBottom: "1.35rem",
-            textAlign: "left",
+            marginBottom: "1.25rem",
             fontSize: "0.84rem",
-            color: "#374151",
           }}>
-            <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "0.35rem" }}>
-              <span style={{ color: "#6B7280" }}>Account</span>
-              <span style={{ fontWeight: 600, color: "#111827" }}>{profile.email}</span>
+            <div style={{ display: "flex", alignItems: "center", gap: "0.6rem", color: "#111827", fontWeight: 600 }}>
+              <span style={{ width: "18px", height: "18px", borderRadius: "50%", backgroundColor: "#ecfdf5", color: "#065f46", display: "inline-flex", alignItems: "center", justifyContent: "center", fontSize: "0.7rem" }}>
+                &#10003;
+              </span>
+              <span>Storefront details submitted</span>
             </div>
-            {profile.store && (
-              <div style={{ display: "flex", justifyContent: "space-between" }}>
-                <span style={{ color: "#6B7280" }}>Storefront</span>
-                <span style={{ fontWeight: 600, color: "#111827" }}>{profile.store.name}</span>
+            <div style={{ display: "flex", alignItems: "center", gap: "0.6rem", color: "#111827", fontWeight: 600 }}>
+              <span style={{ width: "18px", height: "18px", borderRadius: "50%", backgroundColor: "#FEF3C7", color: "#92400E", display: "inline-flex", alignItems: "center", justifyContent: "center", fontSize: "0.7rem" }}>
+                2
+              </span>
+              <span>Super Admin verification in progress</span>
+            </div>
+            <div style={{ display: "flex", alignItems: "center", gap: "0.6rem", color: "#6B7280" }}>
+              <span style={{ width: "18px", height: "18px", borderRadius: "50%", backgroundColor: "#F3F4F6", color: "#6B7280", display: "inline-flex", alignItems: "center", justifyContent: "center", fontSize: "0.7rem" }}>
+                3
+              </span>
+              <span>Seller Dashboard access unlocked via email</span>
+            </div>
+          </div>
+
+          {profile && (
+            <div style={{
+              display: "grid",
+              gridTemplateColumns: "1fr 1fr",
+              gap: "0.75rem",
+              padding: "0.85rem 1rem",
+              borderRadius: "10px",
+              border: "1px solid #E5E7EB",
+              marginBottom: "1.25rem",
+              fontSize: "0.825rem",
+            }}>
+              <div>
+                <div style={{ color: "#6B7280", marginBottom: "0.15rem" }}>Account</div>
+                <div style={{ fontWeight: 600, color: "#111827", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                  {profile.email}
+                </div>
               </div>
-            )}
-          </div>
-        )}
+              <div>
+                <div style={{ color: "#6B7280", marginBottom: "0.15rem" }}>Storefront</div>
+                <div style={{ fontWeight: 600, color: "#111827", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                  {profile.store?.name || "Pending"}
+                </div>
+              </div>
+            </div>
+          )}
 
-        {statusMessage && (
-          <div style={{
-            padding: "0.65rem 0.9rem",
-            borderRadius: "8px",
-            backgroundColor: "#FFFBEB",
-            border: "1px solid #FDE68A",
-            color: "#92400E",
-            fontSize: "0.825rem",
-            marginBottom: "1rem",
-          }}>
-            {statusMessage}
-          </div>
-        )}
+          {statusMessage && (
+            <div style={{
+              padding: "0.65rem 0.9rem",
+              borderRadius: "8px",
+              backgroundColor: "#F8FAFC",
+              border: "1px solid #E5E7EB",
+              color: "#374151",
+              fontSize: "0.825rem",
+              marginBottom: "1rem",
+            }}>
+              {statusMessage}
+            </div>
+          )}
 
-        <div style={{ display: "flex", flexDirection: "column", gap: "0.65rem" }}>
           <button
             type="button"
             onClick={() => checkApprovalStatus(true)}
@@ -167,28 +236,10 @@ export default function PendingApprovalPage() {
               cursor: "pointer",
             }}
           >
-            {checking ? "Checking approval..." : "Check Approval Status"}
-          </button>
-
-          <button
-            type="button"
-            onClick={logout}
-            style={{
-              width: "100%",
-              height: "42px",
-              borderRadius: "10px",
-              backgroundColor: "#FFFFFF",
-              border: "1px solid #E5E7EB",
-              color: "#374151",
-              fontWeight: 500,
-              fontSize: "0.875rem",
-              cursor: "pointer",
-            }}
-          >
-            Sign Out
+            {checking ? "Checking status..." : "Check approval status"}
           </button>
         </div>
-      </div>
+      </main>
     </div>
   );
 }
