@@ -43,9 +43,18 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const loadStore = async () => {
     try {
       setLoadingStore(true);
+      const profileRes = await api.get("/auth/me");
+      if (profileRes.data && profileRes.data.is_active === false) {
+        router.replace("/pending-approval");
+        return;
+      }
       const res = await api.get("/stores/me");
       setStore(res.data);
-    } catch (err) {
+    } catch (err: any) {
+      if (err?.response?.status === 403) {
+        router.replace("/pending-approval");
+        return;
+      }
       console.error("Failed to load store profile:", err);
     } finally {
       setLoadingStore(false);

@@ -9,8 +9,10 @@ from app.database import get_db
 from app.models.user import User
 from app.models.store import Store, StoreStatus
 from app.models.product import Product
-from app.models.order import Order
+from app.models.order import Order, OrderStatus
 from app.dependencies.auth import get_current_admin
+from app.config import settings
+from app.services.email_service import send_account_status_email
 
 router = APIRouter()
 
@@ -24,6 +26,7 @@ class AdminStoreResponse(BaseModel):
     seller_email: str
     products_count: int
     orders_count: int
+    revenue: float
     created_at: str
 
 
@@ -41,6 +44,10 @@ class StoreStatusUpdate(BaseModel):
     status: str
 
 
+class UserStatusUpdate(BaseModel):
+    is_active: bool
+
+
 @router.get("/stats", summary="Get Platform Platform Stats")
 def get_platform_stats(
     admin: dict = Depends(get_current_admin),
@@ -53,6 +60,11 @@ def get_platform_stats(
     total_users = db.scalar(select(func.count(User.id))) or 0
     total_products = db.scalar(select(func.count(Product.id))) or 0
     total_orders = db.scalar(select(func.count(Order.id))) or 0
+    total_revenue = db.scalar(
+        select(func.coalesce(func.sum(Order.total_amount), 0)).where(
+            Order.status != OrderStatus.CANCELLED
+        )
+    ) or 0
 
     return {
         "total_stores": total_stores,
@@ -61,6 +73,7 @@ def get_platform_stats(
         "total_users": total_users,
         "total_products": total_products,
         "total_orders": total_orders,
+        "total_revenue": float(total_revenue),
     }
 
 
@@ -78,6 +91,12 @@ def get_all_stores(
     for s in stores:
         prod_count = db.scalar(select(func.count(Product.id)).where(Product.store_id == s.id)) or 0
         ord_count = db.scalar(select(func.count(Order.id)).where(Order.store_id == s.id)) or 0
+        store_rev = db.scalar(
+            select(func.coalesce(func.sum(Order.total_amount), 0)).where(
+                Order.store_id == s.id,
+                Order.status != OrderStatus.CANCELLED,
+            )
+        ) or 0
         result.append(
             AdminStoreResponse(
                 id=s.id,
@@ -88,6 +107,7 @@ def get_all_stores(
                 seller_email=s.seller.email if s.seller else "Unknown",
                 products_count=prod_count,
                 orders_count=ord_count,
+                revenue=float(store_rev),
                 created_at=s.created_at.isoformat(),
             )
         )
@@ -138,3 +158,79 @@ def get_all_users(
         )
         for u in users
     ]
+
+
+@router.put("/users/{user_id}/status", summary="Activate or Suspend a Merchant Account")
+def update_user_status(
+    user_id: UUID,
+    data: UserStatusUpdate,
+    admin: dict = Depends(get_current_admin),
+    db: Session = Depends(get_db)
+):
+    """Activate or suspend a merchant account and notify them via SMTP email."""
+    user = db.scalar(select(User).options(joinedload(User.store)).where(User.id == user_id))
+    if not user:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Merchant not found")
+
+    if user.email.lower() == settings.ADMIN_EMAIL.lower():
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Cannot modify Super Admin account")
+
+    user.is_active = data.is_active
+    db.commit()
+    db.refresh(user)
+
+    store_name = user.store.name if user.store else None
+    email_sent, email_note = send_account_status_email(
+        to_email=user.email,
+        merchant_name=user.name,
+        store_name=store_name,
+        is_active=user.is_active,
+    )
+
+    action_label = "activated" if user.is_active else "suspended"
+    return {
+        "message": f"Merchant account {action_label}",
+        "is_active": user.is_active,
+        "email_sent": email_sent,
+        "email_note": email_note,
+    }
+
+
+@router.delete("/stores/{store_id}", summary="Delete a Store")
+def delete_store(
+    store_id: UUID,
+    admin: dict = Depends(get_current_admin),
+    db: Session = Depends(get_db)
+):
+    """Permanently delete a tenant store and its catalog/orders."""
+    store = db.scalar(select(Store).where(Store.id == store_id))
+    if not store:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Store not found")
+
+    store_name = store.name
+    db.delete(store)
+    db.commit()
+    return {"message": f"Store '{store_name}' deleted"}
+
+
+@router.delete("/users/{user_id}", summary="Delete a Merchant Account")
+def delete_user(
+    user_id: UUID,
+    admin: dict = Depends(get_current_admin),
+    db: Session = Depends(get_db)
+):
+    """Permanently delete a merchant account and their associated store."""
+    user = db.scalar(select(User).where(User.id == user_id))
+    if not user:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Merchant not found")
+
+    if user.email.lower() == settings.ADMIN_EMAIL.lower():
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Cannot delete Super Admin account")
+
+    user_email = user.email
+    if user.store:
+        db.delete(user.store)
+        db.flush()
+    db.delete(user)
+    db.commit()
+    return {"message": f"Merchant '{user_email}' deleted"}

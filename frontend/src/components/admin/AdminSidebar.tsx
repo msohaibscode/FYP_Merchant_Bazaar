@@ -71,8 +71,8 @@ export default function AdminSidebar({
       <aside
         style={{
           width: "260px",
-          backgroundColor: "#0f172a",
-          color: "#f8fafc",
+          backgroundColor: "#ffffff",
+          color: "#111827",
           position: "fixed",
           top: 0,
           bottom: 0,
@@ -82,18 +82,18 @@ export default function AdminSidebar({
           flexDirection: "column",
           transition: "transform 0.25s cubic-bezier(0.4, 0, 0.2, 1)",
           transform: mobileOpen ? "translateX(0)" : undefined,
-          boxShadow: mobileOpen ? "4px 0 24px rgba(0,0,0,0.5)" : undefined,
-          borderRight: "1px solid #1e293b",
+          boxShadow: mobileOpen ? "4px 0 24px rgba(15, 23, 42, 0.14)" : undefined,
+          borderRight: "1px solid #e5e7eb",
         }}
         className="admin-sidebar"
       >
         {/* Brand Header with Mobile Close (✕) Button */}
-        <div style={{ padding: "1.25rem 1.25rem", borderBottom: "1px solid #1e293b" }}>
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "0.5rem" }}>
+        <div style={{ padding: "1.25rem 1.25rem 1rem 1.25rem", borderBottom: "1px solid #f1f5f9" }}>
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "0.65rem" }}>
             <div style={{ display: "flex", alignItems: "center", gap: "0.65rem" }}>
-              <Image src="/logo.png" alt="Merchant Bazaar" width={45} height={30} style={{ width: "auto", height: "30px", objectFit: "contain" }} />
-              <span style={{ fontSize: "1.15rem", fontWeight: 800, color: "#ffffff" }}>
-                Merchant<span style={{ color: "#34d399" }}>Bazaar</span>
+              <Image src="/brand-logo.png" alt="Merchant Bazaar" width={66} height={44} style={{ width: "auto", height: "42px", objectFit: "contain" }} unoptimized />
+              <span style={{ fontSize: "1.2rem", fontWeight: 700, color: "#111827", letterSpacing: "-0.025em" }}>
+                Merchant<span style={{ color: "#F5B700" }}>Bazaar</span>
               </span>
             </div>
 
@@ -103,12 +103,14 @@ export default function AdminSidebar({
               className="admin-sidebar-close"
               style={{
                 display: "none",
-                background: "none",
-                border: "none",
-                color: "#94a3b8",
-                fontSize: "1.25rem",
+                background: "#f8fafc",
+                border: "1px solid #e5e7eb",
+                borderRadius: "8px",
+                color: "#374151",
+                fontSize: "1.2rem",
                 cursor: "pointer",
-                padding: "0.25rem",
+                width: "32px",
+                height: "32px",
                 lineHeight: 1,
               }}
               aria-label="Close sidebar"
@@ -117,26 +119,23 @@ export default function AdminSidebar({
             </button>
           </div>
 
-          <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
+          <div style={{ display: "flex", alignItems: "center" }}>
             <span style={{
-              background: "rgba(52, 211, 153, 0.15)",
-              color: "#34d399",
-              border: "1px solid rgba(52, 211, 153, 0.3)",
-              fontSize: "0.7rem",
-              fontWeight: 800,
+              background: "#f3f4f6",
+              color: "#374151",
+              border: "1px solid #e5e7eb",
+              fontSize: "0.72rem",
+              fontWeight: 600,
               padding: "0.2rem 0.6rem",
-              borderRadius: "9999px",
-              letterSpacing: "0.06em",
-              textTransform: "uppercase"
+              borderRadius: "6px",
             }}>
               Super Admin
             </span>
-            <span style={{ fontSize: "0.72rem", color: "#64748b" }}>Control Plane</span>
           </div>
         </div>
 
-        {/* Navigation Tabs (System & Services removed) */}
-        <nav style={{ flex: 1, padding: "1rem 0.75rem", display: "flex", flexDirection: "column", gap: "0.4rem" }}>
+        {/* Navigation Tabs */}
+        <nav style={{ flex: 1, padding: "1rem 0.75rem", display: "flex", flexDirection: "column", gap: "0.25rem" }}>
           {tabs.map((tab) => {
             const isActive = activeTab === tab.key;
             return (
@@ -151,20 +150,20 @@ export default function AdminSidebar({
                   alignItems: "center",
                   justifyContent: "space-between",
                   width: "100%",
-                  padding: "0.75rem 1rem",
-                  borderRadius: "10px",
+                  padding: "0.6rem 0.85rem",
+                  borderRadius: "8px",
                   fontSize: "0.875rem",
-                  fontWeight: isActive ? 700 : 500,
-                  color: isActive ? "#ffffff" : "#94a3b8",
-                  backgroundColor: isActive ? "#1e293b" : "transparent",
+                  fontWeight: isActive ? 600 : 500,
+                  color: isActive ? "#111827" : "#4b5563",
+                  backgroundColor: isActive ? "#f3f4f6" : "transparent",
                   border: "none",
                   cursor: "pointer",
                   textAlign: "left",
-                  transition: "all 0.15s ease",
+                  transition: "background-color 0.15s ease, color 0.15s ease",
                 }}
               >
-                <div style={{ display: "flex", alignItems: "center", gap: "0.75rem" }}>
-                  <span style={{ color: isActive ? "#34d399" : "#64748b", display: "flex", alignItems: "center" }}>
+                <div style={{ display: "flex", alignItems: "center", gap: "0.65rem" }}>
+                  <span style={{ color: isActive ? "#111827" : "#9ca3af", display: "flex", alignItems: "center" }}>
                     {tab.icon}
                   </span>
                   <span>{tab.label}</span>
@@ -172,11 +171,9 @@ export default function AdminSidebar({
                 {tab.count !== undefined && tab.count > 0 && (
                   <span style={{
                     fontSize: "0.75rem",
-                    fontWeight: 700,
-                    background: isActive ? "#334155" : "#1e293b",
-                    padding: "0.15rem 0.5rem",
-                    borderRadius: "10px",
-                    color: isActive ? "#ffffff" : "#94a3b8"
+                    fontWeight: 600,
+                    fontVariantNumeric: "tabular-nums",
+                    color: isActive ? "#111827" : "#6b7280",
                   }}>
                     {tab.count}
                   </span>
@@ -187,9 +184,9 @@ export default function AdminSidebar({
         </nav>
 
         {/* Footer: Root Account & Sign Out */}
-        <div style={{ padding: "1.25rem", borderTop: "1px solid #1e293b", backgroundColor: "#090d16" }}>
-          <div style={{ fontSize: "0.75rem", color: "#64748b", marginBottom: "0.2rem" }}>Signed in as:</div>
-          <div style={{ fontSize: "0.85rem", fontWeight: 700, color: "#f1f5f9", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", marginBottom: "0.75rem" }}>
+        <div style={{ padding: "1.25rem", borderTop: "1px solid #f3f4f6", backgroundColor: "#fafafa" }}>
+          <div style={{ fontSize: "0.75rem", color: "#6b7280", marginBottom: "0.2rem" }}>Signed in as:</div>
+          <div style={{ fontSize: "0.85rem", fontWeight: 700, color: "#111827", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", marginBottom: "0.75rem" }}>
             {adminEmail}
           </div>
           <button
@@ -198,9 +195,9 @@ export default function AdminSidebar({
               width: "100%",
               padding: "0.45rem",
               borderRadius: "6px",
-              border: "1px solid #334155",
-              backgroundColor: "#1e293b",
-              color: "#f87171",
+              border: "1px solid #e5e7eb",
+              backgroundColor: "#ffffff",
+              color: "#dc2626",
               fontSize: "0.825rem",
               fontWeight: 600,
               cursor: "pointer"

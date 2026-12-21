@@ -87,13 +87,13 @@ export default function Header({
           disabled={toggling}
           className="header-publish-btn"
           style={{
-            padding: "0.45rem 0.9rem",
+            padding: "0.45rem 0.95rem",
             borderRadius: "8px",
             fontSize: "0.825rem",
             fontWeight: 700,
-            border: isPublished ? "1px solid #d1d5db" : "none",
-            backgroundColor: isPublished ? "#ffffff" : "#1a5c38",
-            color: isPublished ? "#374151" : "#ffffff",
+            border: isPublished ? "1px solid #d1d5db" : "1px solid #E0A400",
+            backgroundColor: isPublished ? "#ffffff" : "#F5B700",
+            color: isPublished ? "#111827" : "#111827",
             cursor: "pointer",
             boxShadow: "0 1px 2px rgba(0,0,0,0.05)",
             whiteSpace: "nowrap",

@@ -1,7 +1,6 @@
 /* ============================================================
    Merchant Bazaar — Global Design System
-   White + Dark Green theme. No gradients. No emojis.
-   All values controlled through CSS variables.
+   Crisp White + Golden Yellow (#F5B700) + Charcoal Ink (#111827)
    ============================================================ */
 
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap');
@@ -13,22 +12,22 @@
   --font-inter: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
 
-  /* Colors — Deep Matte Black (#0A0A0C), Elevated (#141418), Silver (#F3F5F8 / #A6B0BE), Golden Yellow (#F5B700) */
+  /* Colors — Crisp White (#FFFFFF / #F8FAFC), Charcoal Ink (#111827), Golden Yellow (#F5B700) */
   --color-primary:        #F5B700;
   --color-primary-dark:   #E0A400;
   --color-primary-hover:  #E0A400;
-  --color-white:          #F3F5F8;
-  --color-bg:             #0A0A0C;
-  --color-surface:        #141418;
-  --color-surface-raised: #1B1C22;
-  --color-border:         #2A2D34;
-  --color-border-dark:    #383C46;
+  --color-white:          #FFFFFF;
+  --color-bg:             #FFFFFF;
+  --color-surface:        #F8FAFC;
+  --color-surface-raised: #F1F5F9;
+  --color-border:         #E5E7EB;
+  --color-border-dark:    #D1D5DB;
 
   /* Text */
-  --color-text-primary:   #F3F5F8;
-  --color-text-secondary: #A6B0BE;
-  --color-text-muted:     #7C8594;
-  --color-text-inverse:   #0A0A0C;
+  --color-text-primary:   #111827;
+  --color-text-secondary: #4B5563;
+  --color-text-muted:     #6B7280;
+  --color-text-inverse:   #111827;
 
   /* Status */
   --color-success:        #16a34a;
@@ -342,7 +341,7 @@ button {
 .form-select:focus,
 .form-textarea:focus {
   border-color: var(--color-primary);
-  box-shadow: 0 0 0 3px rgb(26 92 56 / 0.12);
+  box-shadow: 0 0 0 3px rgb(245 183 0 / 0.18);
 }
 
 .form-input::placeholder,
@@ -446,7 +445,7 @@ button {
 .badge-error    { background-color: var(--color-error-bg);   color: var(--color-error); }
 .badge-info     { background-color: var(--color-info-bg);    color: var(--color-info); }
 .badge-gray     { background-color: var(--color-surface);    color: var(--color-text-secondary); }
-.badge-green    { background-color: #f0fdf4; color: var(--color-primary); }
+.badge-green    { background-color: #FEF3C7; color: #B45309; }
 
 /* ── Alert / Notification ──────────────────────────────────── */
 .alert {
@@ -504,7 +503,8 @@ button {
 .dashboard-sidebar {
   width: var(--sidebar-width);
   min-height: 100vh;
-  background-color: var(--color-primary);
+  background-color: var(--color-white);
+  border-right: 1px solid var(--color-border);
   position: fixed;
   top: 0;
   left: 0;
@@ -595,7 +595,7 @@ button {
 .stats-card-value {
   font-size: var(--font-size-3xl);
   font-weight: var(--font-weight-bold);
-  color: var(--color-primary);
+  color: var(--color-text-primary);
   line-height: 1;
 }
 
@@ -649,9 +649,22 @@ button {
   }
 }
 
+@media (max-width: 1120px) {
+  .seller-kpi-grid {
+    grid-template-columns: repeat(2, 1fr) !important;
+  }
+}
+
+@media (max-width: 960px) {
+  .seller-activity-grid {
+    grid-template-columns: 1fr !important;
+  }
+}
+
 @media (max-width: 480px) {
-  .stats-grid {
-    grid-template-columns: 1fr;
+  .stats-grid,
+  .seller-kpi-grid {
+    grid-template-columns: 1fr !important;
   }
 }
 
@@ -2715,6 +2728,12 @@ button[aria-label*="Next.js"] {
 
 .auth-link-secondary:hover {
   color: var(--color-primary);
+}
+
+@media (max-width: 960px) {
+  .seller-activity-grid {
+    grid-template-columns: 1fr !important;
+  }
 }
 
 @media (max-width: 480px) {

@@ -118,9 +118,9 @@ export default function Sidebar({
         <div style={{ padding: "1.25rem", borderBottom: "1px solid #f3f4f6" }}>
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "0.85rem" }}>
             <Link href="/" style={{ display: "flex", alignItems: "center", gap: "0.6rem", textDecoration: "none" }}>
-              <Image src="/logo.png" alt="Merchant Bazaar" width={48} height={32} style={{ width: "auto", height: "32px", objectFit: "contain" }} />
-              <span style={{ fontSize: "1.15rem", fontWeight: 800, color: "#111827" }}>
-                Merchant<span style={{ color: "#1a5c38" }}>Bazaar</span>
+              <Image src="/brand-logo.png" alt="Merchant Bazaar" width={66} height={44} style={{ width: "auto", height: "42px", objectFit: "contain" }} unoptimized />
+              <span style={{ fontSize: "1.2rem", fontWeight: 700, color: "#111827", letterSpacing: "-0.025em" }}>
+                Merchant<span style={{ color: "#F5B700" }}>Bazaar</span>
               </span>
             </Link>
             <button
@@ -128,12 +128,14 @@ export default function Sidebar({
               className="dashboard-sidebar-close"
               style={{
                 display: "none",
-                background: "none",
-                border: "none",
-                fontSize: "1.4rem",
-                color: "#64748b",
+                background: "#f8fafc",
+                border: "1px solid #e5e7eb",
+                borderRadius: "8px",
+                fontSize: "1.2rem",
+                color: "#374151",
                 cursor: "pointer",
-                padding: "0.2rem",
+                width: "32px",
+                height: "32px",
                 lineHeight: 1,
               }}
               aria-label="Close sidebar"
@@ -152,8 +154,8 @@ export default function Sidebar({
             <div style={{ fontWeight: 800, fontSize: "0.95rem", color: "#111827", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
               {store?.name || "My Store"}
             </div>
-            <div style={{ fontSize: "0.75rem", color: "#1a5c38", fontWeight: 600, marginTop: "0.15rem", display: "flex", alignItems: "center", gap: "0.35rem" }}>
-              <span style={{ width: "6px", height: "6px", borderRadius: "50%", backgroundColor: "#10b981", display: "inline-block" }} />
+            <div style={{ fontSize: "0.75rem", color: "#4B5563", fontWeight: 600, marginTop: "0.15rem", display: "flex", alignItems: "center", gap: "0.35rem" }}>
+              <span style={{ width: "6px", height: "6px", borderRadius: "50%", backgroundColor: "#F5B700", display: "inline-block" }} />
               <span>{storeSlug ? `${storeSlug}.merchantbazaar.com` : "Subdomain pending"}</span>
             </div>
           </div>
@@ -172,17 +174,17 @@ export default function Sidebar({
                   display: "flex",
                   alignItems: "center",
                   gap: "0.75rem",
-                  padding: "0.65rem 0.85rem",
+                  padding: "0.6rem 0.85rem",
                   borderRadius: "8px",
                   fontSize: "0.875rem",
-                  fontWeight: isActive ? 700 : 500,
-                  color: isActive ? "#1a5c38" : "#4b5563",
-                  backgroundColor: isActive ? "#ecfdf5" : "transparent",
+                  fontWeight: isActive ? 600 : 500,
+                  color: isActive ? "#111827" : "#4b5563",
+                  backgroundColor: isActive ? "#f3f4f6" : "transparent",
                   textDecoration: "none",
-                  transition: "background-color 0.15s ease",
+                  transition: "background-color 0.15s ease, color 0.15s ease",
                 }}
               >
-                <span style={{ color: isActive ? "#1a5c38" : "#9ca3af", display: "flex", alignItems: "center" }}>
+                <span style={{ color: isActive ? "#111827" : "#9ca3af", display: "flex", alignItems: "center" }}>
                   {item.icon}
                 </span>
                 <span>{item.label}</span>

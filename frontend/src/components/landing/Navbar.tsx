@@ -45,11 +45,12 @@ export default function Navbar() {
           {/* Left Corner: Brand Logo (Unboxed, prominent) & Name */}
           <Link href="/" className="landing-navbar-brand">
             <Image
-              src="/logo.png"
+              src="/brand-logo.png"
               alt="Merchant Bazaar"
               width={84}
               height={56}
               className="landing-navbar-logo"
+              unoptimized
               priority
             />
             <div className="landing-navbar-brand-text">

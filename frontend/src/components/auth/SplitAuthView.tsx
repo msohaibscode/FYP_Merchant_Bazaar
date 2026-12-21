@@ -79,12 +79,14 @@ export default function SplitAuthView({
         password: loginPassword,
       });
 
-      const { access_token, role } = res.data;
+      const { access_token, role, user } = res.data;
       login(access_token);
       if (onClose) onClose();
 
       if (role === "admin") {
         router.push("/admin/dashboard");
+      } else if (user && user.is_active === false) {
+        router.push("/pending-approval");
       } else {
         router.push("/dashboard");
       }
@@ -135,10 +137,14 @@ export default function SplitAuthView({
         store_slug: cleanSlug,
       });
 
-      const { access_token } = res.data;
+      const { access_token, user } = res.data;
       login(access_token);
       if (onClose) onClose();
-      router.push("/dashboard");
+      if (user && user.is_active === false) {
+        router.push("/pending-approval");
+      } else {
+        router.push("/dashboard");
+      }
     } catch (err: any) {
       const detail = err.response?.data?.detail;
       if (typeof detail === "string") {

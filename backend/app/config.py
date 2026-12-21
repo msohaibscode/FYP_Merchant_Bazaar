@@ -31,6 +31,15 @@ class Settings(BaseSettings):
     BASE_DOMAIN: str = "merchantbazaar.com"
     FRONTEND_URL: str = "http://localhost:3000"
 
+    # SMTP Email Notifications
+    SMTP_HOST: str = ""
+    SMTP_PORT: int = 587
+    SMTP_USER: str = ""
+    SMTP_PASSWORD: str = ""
+    SMTP_FROM_EMAIL: str = ""
+    SMTP_FROM_NAME: str = "Merchant Bazaar"
+    SMTP_USE_TLS: bool = True
+
     model_config = SettingsConfigDict(
         env_file=str(BASE_DIR / ".env"),
         env_file_encoding="utf-8",
