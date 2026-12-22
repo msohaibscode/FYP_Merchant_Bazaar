@@ -97,11 +97,11 @@ export default function StoreKnowledgePage() {
   return (
     <div style={{ maxWidth: "800px", margin: "0 auto", padding: "1.5rem", fontFamily: "var(--font-inter), sans-serif" }}>
       <div style={{ marginBottom: "1.25rem" }}>
-        <h1 style={{ fontSize: "1.5rem", fontWeight: 700, color: "#111827", margin: 0 }}>
-          🤖 AI Voice Salesman Knowledge &amp; Identity
+        <h1 style={{ fontSize: "1.5rem", fontWeight: 700, color: "#111827", margin: 0, letterSpacing: "-0.02em" }}>
+          AI Voice Salesman Knowledge &amp; Identity
         </h1>
         <p style={{ color: "#6b7280", fontSize: "0.875rem", marginTop: "0.35rem" }}>
-          Configure your autonomous salesman&apos;s name, gender persona, and brand sales pitch. (Salesman Name is required before making store live).
+          Configure your autonomous salesman&apos;s name, gender persona, and brand sales pitch. Salesman Name is required before publishing your store.
         </p>
       </div>
 
@@ -110,22 +110,19 @@ export default function StoreKnowledgePage() {
 
       <form onSubmit={handleSave} style={{ display: "flex", flexDirection: "column", gap: "1.25rem" }}>
         {/* Mandatory Salesman Name & Gender Persona Card */}
-        <div style={{ background: "#f0fdf4", border: "1.5px solid #bbf7d0", borderRadius: "12px", padding: "1.25rem" }}>
-          <div style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "0.75rem" }}>
-            <span style={{ fontSize: "1.25rem" }}>👨‍💼</span>
-            <div>
-              <div style={{ fontWeight: 700, fontSize: "0.95rem", color: "#166534" }}>
-                AI Salesman Identity (Mandatory for Live Store)
-              </div>
-              <div style={{ fontSize: "0.75rem", color: "#15803d" }}>
-                Your AI salesman will introduce himself by this name and speak with authentic tone.
-              </div>
+        <div style={{ background: "#ffffff", border: "1px solid #e5e7eb", borderRadius: "12px", padding: "1.25rem" }}>
+          <div style={{ marginBottom: "0.9rem" }}>
+            <div style={{ fontWeight: 700, fontSize: "0.95rem", color: "#111827" }}>
+              AI Salesman Identity
+            </div>
+            <div style={{ fontSize: "0.78rem", color: "#6b7280", marginTop: "0.15rem" }}>
+              Required before publishing. Your AI salesman introduces itself with this name and voice persona.
             </div>
           </div>
 
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "1rem" }}>
             <div>
-              <label style={{ display: "block", fontSize: "0.85rem", fontWeight: 700, color: "#166534", marginBottom: "0.35rem" }}>
+              <label style={{ display: "block", fontSize: "0.825rem", fontWeight: 600, color: "#111827", marginBottom: "0.35rem" }}>
                 Salesman Name *
               </label>
               <input
@@ -136,11 +133,12 @@ export default function StoreKnowledgePage() {
                 placeholder="e.g. Asad, Hamza, Bilal, Ayesha"
                 style={{
                   width: "100%",
-                  padding: "0.75rem",
+                  padding: "0.7rem 0.85rem",
                   borderRadius: "8px",
-                  border: "1.5px solid #86efac",
+                  border: "1px solid #d1d5db",
                   fontSize: "0.9rem",
-                  fontWeight: 600,
+                  fontWeight: 500,
+                  color: "#111827",
                   boxSizing: "border-box",
                   backgroundColor: "#ffffff",
                 }}
@@ -148,7 +146,7 @@ export default function StoreKnowledgePage() {
             </div>
 
             <div>
-              <label style={{ display: "block", fontSize: "0.85rem", fontWeight: 700, color: "#166534", marginBottom: "0.35rem" }}>
+              <label style={{ display: "block", fontSize: "0.825rem", fontWeight: 600, color: "#111827", marginBottom: "0.35rem" }}>
                 Voice Persona / Gender
               </label>
               <select
@@ -156,17 +154,18 @@ export default function StoreKnowledgePage() {
                 onChange={(e) => setSalesmanGender(e.target.value as "male" | "female")}
                 style={{
                   width: "100%",
-                  padding: "0.75rem",
+                  padding: "0.7rem 0.85rem",
                   borderRadius: "8px",
-                  border: "1.5px solid #86efac",
+                  border: "1px solid #d1d5db",
                   fontSize: "0.9rem",
-                  fontWeight: 600,
+                  fontWeight: 500,
+                  color: "#111827",
                   boxSizing: "border-box",
                   backgroundColor: "#ffffff",
                 }}
               >
-                <option value="male">👨 Male (Asad - Natural Urdu / Guy - English)</option>
-                <option value="female">👩 Female (Uzma - Natural Urdu / Jenny - English)</option>
+                <option value="male">Male (Asad - Urdu / Guy - English)</option>
+                <option value="female">Female (Uzma - Urdu / Jenny - English)</option>
               </select>
             </div>
           </div>
@@ -174,14 +173,14 @@ export default function StoreKnowledgePage() {
 
         {/* PDF Document Upload Card */}
         <div style={{ background: "#f8fafc", border: "1px dashed #cbd5e1", borderRadius: "10px", padding: "1rem" }}>
-          <div style={{ fontWeight: 600, fontSize: "0.9rem", color: "#1e293b", marginBottom: "0.25rem" }}>
-            📄 Upload Brand Policy / Specs Document (PDF or TXT)
+          <div style={{ fontWeight: 600, fontSize: "0.9rem", color: "#111827", marginBottom: "0.25rem" }}>
+            Upload Brand Policy / Specs Document (PDF or TXT)
           </div>
-          <p style={{ fontSize: "0.75rem", color: "#64748b", margin: "0 0 0.75rem 0" }}>
+          <p style={{ fontSize: "0.78rem", color: "#64748b", margin: "0 0 0.75rem 0" }}>
             Upload your official store PDF. Text will be extracted and grounded by the AI Salesman.
           </p>
           <input type="file" accept=".pdf,.txt" onChange={handleFileUpload} disabled={uploadingDoc} style={{ fontSize: "0.85rem" }} />
-          {uploadingDoc && <span style={{ marginLeft: "10px", fontSize: "0.8rem", color: "#1a5c38" }}>Extracting text...</span>}
+          {uploadingDoc && <span style={{ marginLeft: "10px", fontSize: "0.8rem", color: "#D97706" }}>Extracting text...</span>}
           {docPreview && (
             <div style={{ marginTop: "0.75rem", background: "#ffffff", padding: "0.6rem", borderRadius: "6px", border: "1px solid #e2e8f0", fontSize: "0.75rem", color: "#475569" }}>
               <strong>Ingested Knowledge Preview:</strong> {docPreview}
@@ -211,7 +210,7 @@ export default function StoreKnowledgePage() {
         </div>
 
         <div style={{ display: "flex", justifyContent: "flex-end", marginTop: "0.5rem" }}>
-          <button type="submit" disabled={saving} style={{ background: "#1a5c38", color: "#ffffff", padding: "0.6rem 1.5rem", borderRadius: "8px", border: "none", fontWeight: 600, fontSize: "0.875rem", cursor: saving ? "not-allowed" : "pointer" }}>
+          <button type="submit" disabled={saving} style={{ background: "#F5B700", color: "#111827", padding: "0.65rem 1.5rem", borderRadius: "8px", border: "1px solid #E0A400", fontWeight: 600, fontSize: "0.875rem", cursor: saving ? "not-allowed" : "pointer" }}>
             {saving ? "Saving Knowledge..." : "Save AI Knowledge & Persona"}
           </button>
         </div>

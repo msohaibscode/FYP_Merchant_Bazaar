@@ -1,3 +1,4 @@
+from datetime import datetime
 import hmac
 from fastapi import APIRouter, Depends, HTTPException, status, Request
 from sqlalchemy.orm import Session
@@ -59,12 +60,15 @@ def register_seller(
             detail=f"The subdomain slug '{req.store_slug.lower()}' is already taken. Please choose another."
         )
 
-    # 3. Create User record
+    # 3. Create User record (pending Super Admin approval)
+    now = datetime.utcnow()
     new_user = User(
         name=req.name.strip(),
         email=req.email.lower().strip(),
         hashed_password=hash_password(req.password),
-        is_active=True,
+        is_active=False,
+        created_at=now,
+        updated_at=now,
     )
     db.add(new_user)
     db.flush()  # Populates new_user.id for FK
@@ -187,12 +191,6 @@ def login_user(
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid email address or password"
-        )
-
-    if not user.is_active:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Your merchant account has been deactivated. Please contact support."
         )
 
     rate_limiter.record_successful_login(clean_email)

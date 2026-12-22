@@ -151,11 +151,11 @@ export default function CategoriesPage() {
             style={{
               padding: "0.6rem 1.5rem",
               borderRadius: "8px",
-              backgroundColor: "#1a5c38",
-              color: "#ffffff",
-              fontWeight: 700,
+              backgroundColor: "#F5B700",
+              color: "#111827",
+              fontWeight: 600,
               fontSize: "0.875rem",
-              border: "none",
+              border: "1px solid #E0A400",
               cursor: creating || !newCategoryName.trim() ? "not-allowed" : "pointer"
             }}
           >
@@ -234,11 +234,11 @@ export default function CategoriesPage() {
                         style={{
                           padding: "0.35rem 0.75rem",
                           borderRadius: "6px",
-                          border: "none",
-                          backgroundColor: "#1a5c38",
-                          color: "#ffffff",
+                          border: "1px solid #E0A400",
+                          backgroundColor: "#F5B700",
+                          color: "#111827",
                           fontSize: "0.8rem",
-                          fontWeight: 700,
+                          fontWeight: 600,
                           cursor: "pointer"
                         }}
                       >
@@ -289,7 +289,7 @@ export default function CategoriesPage() {
                         style={{
                           background: "none",
                           border: "none",
-                          color: "#1a5c38",
+                          color: "#111827",
                           fontSize: "0.85rem",
                           fontWeight: 600,
                           cursor: "pointer"

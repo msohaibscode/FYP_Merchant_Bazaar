@@ -104,93 +104,94 @@ export default function SellerOverviewPage() {
 
   return (
     <div style={{ maxWidth: "1200px", margin: "0 auto" }}>
-      {/* ── Top Hero Storefront Banner ─────────────────────────────────── */}
+      {/* ── Top Storefront Summary Bar ─────────────────────────────────── */}
       <div
         className="seller-hero-card"
         style={{
-          background: "linear-gradient(135deg, #ffffff 0%, #f0fdf4 100%)",
-          borderRadius: "16px",
+          background: "#ffffff",
+          borderRadius: "14px",
           border: "1px solid #e5e7eb",
-          padding: "1.75rem 2rem",
-          marginBottom: "2rem",
+          padding: "1.5rem 1.75rem",
+          marginBottom: "1.5rem",
           display: "flex",
           flexWrap: "wrap",
           alignItems: "center",
           justifyContent: "space-between",
-          gap: "1.5rem",
-          boxShadow: "0 1px 3px rgba(0,0,0,0.03)"
+          gap: "1.25rem",
         }}
       >
         <div>
-          <div className="seller-hero-badge-wrap" style={{ display: "flex", alignItems: "center", gap: "0.6rem", marginBottom: "0.5rem" }}>
+          <div className="seller-hero-badge-wrap" style={{ display: "flex", alignItems: "center", gap: "0.55rem", marginBottom: "0.4rem", flexWrap: "wrap" }}>
             <span style={{
-              fontSize: "0.75rem",
-              fontWeight: 800,
-              textTransform: "uppercase",
-              padding: "0.2rem 0.6rem",
+              fontSize: "0.72rem",
+              fontWeight: 600,
+              padding: "0.18rem 0.55rem",
               borderRadius: "9999px",
-              backgroundColor: isPublished ? "#ecfdf5" : "#fef3c7",
-              color: isPublished ? "#065f46" : "#92400e",
-              border: isPublished ? "1px solid #a7f3d0" : "1px solid #fde68a",
+              backgroundColor: isPublished ? "#ecfdf5" : "#f3f4f6",
+              color: isPublished ? "#065f46" : "#4b5563",
               display: "inline-flex",
               alignItems: "center",
               gap: "0.35rem",
               whiteSpace: "nowrap"
             }}>
-              <span style={{ width: "6px", height: "6px", borderRadius: "50%", backgroundColor: isPublished ? "#10b981" : "#f59e0b" }} />
-              <span>{isPublished ? "Live Storefront" : "Draft Setup Mode"}</span>
+              <span style={{ width: "6px", height: "6px", borderRadius: "50%", backgroundColor: isPublished ? "#10b981" : "#9ca3af" }} />
+              <span>{isPublished ? "Live" : "Draft"}</span>
             </span>
-            <span style={{ fontSize: "0.825rem", color: "#6b7280" }}>
-              {isPublished ? "Publicly accessible & accepting guest checkouts" : "Only visible to you while configuring"}
+            <span style={{ fontSize: "0.8rem", color: "#6b7280", wordBreak: "break-all" }}>
+              {storeSlug ? `${storeSlug}.merchantbazaar.com` : "Subdomain pending"}
             </span>
           </div>
 
-          <h1 style={{ fontSize: "1.85rem", fontWeight: 800, color: "#111827", margin: "0" }}>
+          <h1 style={{ fontSize: "clamp(1.35rem, 2.6vw, 1.65rem)", fontWeight: 700, color: "#111827", margin: 0, letterSpacing: "-0.02em" }}>
             {store?.name || "My Store"}
           </h1>
         </div>
 
         {/* Action Buttons */}
-        <div className="hero-action-dock" style={{ display: "flex", gap: "0.75rem", flexWrap: "wrap", alignItems: "center" }}>
+        <div className="hero-action-dock" style={{ display: "flex", gap: "0.65rem", flexWrap: "wrap", alignItems: "center" }}>
           <button
             onClick={handleViewStore}
+            className="seller-hero-btn"
             style={{
               display: "inline-flex",
               alignItems: "center",
-              gap: "0.45rem",
-              padding: "0.65rem 1.25rem",
+              justifyContent: "center",
+              gap: "0.4rem",
+              padding: "0.6rem 1.05rem",
               borderRadius: "8px",
-              backgroundColor: isPublished ? "#ecfdf5" : "#ffffff",
-              color: isPublished ? "#065f46" : "#1a5c38",
-              border: isPublished ? "1.5px solid #a7f3d0" : "1.5px solid #1a5c38",
-              fontWeight: 700,
-              fontSize: "0.875rem",
+              backgroundColor: "#ffffff",
+              color: "#111827",
+              border: "1px solid #d1d5db",
+              fontWeight: 600,
+              fontSize: "0.85rem",
               cursor: "pointer",
-              boxShadow: "0 1px 2px rgba(0,0,0,0.05)",
-              transition: "all 0.15s ease",
+              whiteSpace: "nowrap",
             }}
           >
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
               <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
               <circle cx="12" cy="12" r="3" />
             </svg>
-            <span>View Your Publish Store</span>
+            <span>View Store</span>
           </button>
 
           <Link
             href="/dashboard/products/new"
+            className="seller-hero-btn"
             style={{
               display: "inline-flex",
               alignItems: "center",
-              gap: "0.45rem",
-              padding: "0.65rem 1.25rem",
+              justifyContent: "center",
+              gap: "0.4rem",
+              padding: "0.6rem 1.1rem",
               borderRadius: "8px",
-              backgroundColor: "#1a5c38",
-              color: "#ffffff",
-              fontWeight: 700,
-              fontSize: "0.875rem",
+              backgroundColor: "#F5B700",
+              border: "1px solid #E0A400",
+              color: "#111827",
+              fontWeight: 600,
+              fontSize: "0.85rem",
               textDecoration: "none",
-              boxShadow: "0 1px 3px rgba(26,92,56,0.2)"
+              whiteSpace: "nowrap",
             }}
           >
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
@@ -202,65 +203,44 @@ export default function SellerOverviewPage() {
         </div>
       </div>
 
-      {/* ── Key Performance Metrics (PKR Currency + Clean SVGs) ────────── */}
-      <div style={{
+      {/* ── Key Performance Metrics (PKR Currency) ────────── */}
+      <div className="seller-kpi-grid" style={{
         display: "grid",
-        gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))",
-        gap: "1.25rem",
-        marginBottom: "2rem"
+        gridTemplateColumns: "repeat(4, 1fr)",
+        gap: "1rem",
+        marginBottom: "1.5rem"
       }}>
         <StatCard
-          title="Total Revenue"
+          title="Total revenue"
           value={`PKR ${totalRevenue.toLocaleString()}`}
           subtitle={`From ${orders.length} total orders`}
-          trend="+PKR"
-          icon={(
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-              <rect x="2" y="4" width="20" height="16" rx="2" />
-              <line x1="2" y1="10" x2="22" y2="10" />
-            </svg>
-          )}
+          icon={null}
         />
 
         <StatCard
-          title="Incoming Orders"
+          title="Incoming orders"
           value={orders.length}
           subtitle={`${orders.filter((o) => o.status === "pending").length} pending fulfillment`}
-          icon={(
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-              <circle cx="9" cy="21" r="1" />
-              <circle cx="20" cy="21" r="1" />
-              <path d="M1 1h4l2.68 13.39a2 2 0 0 0 2 1.61h9.72a2 2 0 0 0 2-1.61L23 6H6" />
-            </svg>
-          )}
+          icon={null}
         />
 
         <StatCard
-          title="Active Products"
+          title="Active products"
           value={products.length}
           subtitle="Listed in your storefront"
-          icon={(
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-              <path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z" />
-              <line x1="7" y1="7" x2="7.01" y2="7" />
-            </svg>
-          )}
+          icon={null}
         />
 
         <StatCard
           title="Categories"
           value={categories.length}
           subtitle="Organizing your catalog"
-          icon={(
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-              <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
-            </svg>
-          )}
+          icon={null}
         />
       </div>
 
       {/* ── Two-Column Activities (Recent Orders + Products) ───────────── */}
-      <div style={{ display: "grid", gridTemplateColumns: "1.2fr 1fr", gap: "1.5rem" }}>
+      <div className="seller-activity-grid" style={{ display: "grid", gridTemplateColumns: "1.2fr 1fr", gap: "1.5rem" }}>
         {/* Recent Orders */}
         <div style={{
           backgroundColor: "#ffffff",
@@ -275,7 +255,7 @@ export default function SellerOverviewPage() {
             </h3>
             <Link
               href="/dashboard/orders"
-              style={{ fontSize: "0.825rem", color: "#1a5c38", fontWeight: 700, textDecoration: "none" }}
+              style={{ fontSize: "0.825rem", color: "#D97706", fontWeight: 700, textDecoration: "none" }}
             >
               View All Orders &rarr;
             </Link>
@@ -344,7 +324,7 @@ export default function SellerOverviewPage() {
             </h3>
             <Link
               href="/dashboard/products"
-              style={{ fontSize: "0.825rem", color: "#1a5c38", fontWeight: 700, textDecoration: "none" }}
+              style={{ fontSize: "0.825rem", color: "#D97706", fontWeight: 700, textDecoration: "none" }}
             >
               All Products &rarr;
             </Link>
@@ -377,7 +357,7 @@ export default function SellerOverviewPage() {
                       Stock: {p.stock_quantity} units
                     </div>
                   </div>
-                  <div style={{ fontWeight: 800, fontSize: "0.9rem", color: "#1a5c38" }}>
+                  <div style={{ fontWeight: 800, fontSize: "0.9rem", color: "#111827" }}>
                     PKR {parseFloat(String(p.price) || "0").toLocaleString()}
                   </div>
                 </div>
@@ -446,18 +426,17 @@ export default function SellerOverviewPage() {
               onClick={() => setShowPublishPopup(false)}
               style={{
                 width: "100%",
-                padding: "0.85rem",
-                borderRadius: "14px",
-                backgroundColor: "#1a5c38",
-                color: "#ffffff",
-                fontWeight: 700,
-                fontSize: "0.95rem",
-                border: "none",
+                padding: "0.8rem",
+                borderRadius: "10px",
+                backgroundColor: "#F5B700",
+                border: "1px solid #E0A400",
+                color: "#111827",
+                fontWeight: 600,
+                fontSize: "0.9rem",
                 cursor: "pointer",
-                boxShadow: "0 4px 14px rgba(26, 92, 56, 0.3)"
               }}
             >
-              Got It
+              Got it
             </button>
           </div>
         </div>
@@ -496,28 +475,27 @@ export default function SellerOverviewPage() {
           >
             <div
               style={{
-                width: "64px",
-                height: "64px",
-                borderRadius: "20px",
-                backgroundColor: "#ecfdf5",
-                color: "#1a5c38",
+                width: "52px",
+                height: "52px",
+                borderRadius: "14px",
+                backgroundColor: "#FEF3C7",
+                color: "#D97706",
                 display: "flex",
                 alignItems: "center",
                 justifyContent: "center",
-                margin: "0 auto 1.25rem auto",
-                boxShadow: "0 4px 12px rgba(26, 92, 56, 0.15)",
+                margin: "0 auto 1.15rem auto",
               }}
             >
-              <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
                 <path d="M12 20h9" />
                 <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z" />
               </svg>
             </div>
-            <h3 style={{ fontSize: "1.35rem", fontWeight: 800, color: "#0f172a", marginBottom: "0.6rem", letterSpacing: "-0.02em" }}>
-              Customize Your Store First
+            <h3 style={{ fontSize: "1.25rem", fontWeight: 700, color: "#111827", marginBottom: "0.5rem", letterSpacing: "-0.02em" }}>
+              Customize your store first
             </h3>
-            <p style={{ fontSize: "0.925rem", color: "#64748b", marginBottom: "1.75rem", lineHeight: 1.6 }}>
-              Welcome to Merchant Bazaar! Before your store can go live, please set up your store branding — upload your logo, choose brand colors, and add a hero banner.
+            <p style={{ fontSize: "0.9rem", color: "#4B5563", marginBottom: "1.5rem", lineHeight: 1.55 }}>
+              Upload your store logo, choose your brand colors, and add a hero banner before publishing your storefront.
             </p>
             <Link
               href="/dashboard/store/customize"
@@ -533,14 +511,14 @@ export default function SellerOverviewPage() {
                 justifyContent: "center",
                 gap: "0.5rem",
                 width: "100%",
-                padding: "0.85rem 1.5rem",
-                borderRadius: "14px",
-                backgroundColor: "#1a5c38",
-                color: "#ffffff",
-                fontWeight: 700,
-                fontSize: "0.95rem",
+                padding: "0.8rem 1.25rem",
+                borderRadius: "10px",
+                backgroundColor: "#F5B700",
+                border: "1px solid #E0A400",
+                color: "#111827",
+                fontWeight: 600,
+                fontSize: "0.9rem",
                 textDecoration: "none",
-                boxShadow: "0 4px 14px rgba(26, 92, 56, 0.3)",
               }}
             >
               <span>Customize Store Now</span>

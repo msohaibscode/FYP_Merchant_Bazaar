@@ -16,11 +16,12 @@ export default function Footer() {
           <div className="ref-footer-col-brand">
             <Link href="/" className="ref-footer-logo-link">
               <Image
-                src="/logo.png"
+                src="/brand-logo.png"
                 alt="Merchant Bazaar"
                 width={72}
                 height={48}
                 className="ref-footer-logo"
+                unoptimized
               />
               <span className="ref-footer-brand-title">Merchant Bazaar</span>
             </Link>

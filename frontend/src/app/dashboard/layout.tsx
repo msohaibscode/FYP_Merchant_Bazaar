@@ -43,9 +43,18 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const loadStore = async () => {
     try {
       setLoadingStore(true);
+      const profileRes = await api.get("/auth/me");
+      if (profileRes.data && profileRes.data.is_active === false) {
+        router.replace("/pending-approval");
+        return;
+      }
       const res = await api.get("/stores/me");
       setStore(res.data);
-    } catch (err) {
+    } catch (err: any) {
+      if (err?.response?.status === 403) {
+        router.replace("/pending-approval");
+        return;
+      }
       console.error("Failed to load store profile:", err);
     } finally {
       setLoadingStore(false);
@@ -130,13 +139,13 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   };
 
   if (isLoading || loadingStore) {
-    return <Preloader label="Loading Seller Portal..." size={44} fullScreen={true} />;
+    return <Preloader label="Loading portal..." size={54} fullScreen={true} />;
   }
 
   const isPublished = store?.status === "published";
 
   return (
-    <div style={{ minHeight: "100vh", backgroundColor: "#f8faf9", display: "flex", fontFamily: "var(--font-geist-sans), sans-serif" }}>
+    <div style={{ minHeight: "100vh", backgroundColor: "#F8FAFC", display: "flex", fontFamily: "var(--font-jakarta), var(--font-inter), sans-serif", overflowX: "hidden" }}>
       {/* Modular Left Sidebar */}
       <Sidebar
         store={store}
@@ -147,7 +156,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
       />
 
       {/* Main Content Area */}
-      <div style={{ flex: 1, marginLeft: "260px", minWidth: 0, display: "flex", flexDirection: "column" }} className="dashboard-main-wrapper">
+      <div style={{ flex: 1, marginLeft: "260px", minWidth: 0, maxWidth: "100%", display: "flex", flexDirection: "column" }} className="dashboard-main-wrapper">
         <Header
           storeName={store?.name}
           isPublished={isPublished}
@@ -231,15 +240,14 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                     justifyContent: "center",
                     gap: "0.5rem",
                     width: "100%",
-                    padding: "0.85rem 1.5rem",
-                    borderRadius: "14px",
-                    backgroundColor: "#1a5c38",
-                    color: "#ffffff",
-                    fontWeight: 700,
-                    fontSize: "0.95rem",
-                    border: "none",
+                    padding: "0.8rem 1.25rem",
+                    borderRadius: "10px",
+                    backgroundColor: "#F5B700",
+                    color: "#111827",
+                    fontWeight: 600,
+                    fontSize: "0.9rem",
+                    border: "1px solid #E0A400",
                     cursor: "pointer",
-                    boxShadow: "0 4px 14px rgba(26, 92, 56, 0.3)",
                   }}
                 >
                   <span>Customize Store Now</span>
@@ -289,15 +297,14 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                     justifyContent: "center",
                     gap: "0.5rem",
                     width: "100%",
-                    padding: "0.85rem 1.5rem",
-                    borderRadius: "14px",
-                    backgroundColor: "#1a5c38",
-                    color: "#ffffff",
-                    fontWeight: 700,
-                    fontSize: "0.95rem",
-                    border: "none",
+                    padding: "0.8rem 1.25rem",
+                    borderRadius: "10px",
+                    backgroundColor: "#F5B700",
+                    color: "#111827",
+                    fontWeight: 600,
+                    fontSize: "0.9rem",
+                    border: "1px solid #E0A400",
                     cursor: "pointer",
-                    boxShadow: "0 4px 14px rgba(26, 92, 56, 0.3)",
                   }}
                 >
                   <span>Add Your First Product</span>
@@ -313,26 +320,29 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
               <>
                 <div
                   style={{
-                    width: "64px",
-                    height: "64px",
-                    borderRadius: "20px",
-                    backgroundColor: "#eff6ff",
-                    color: "#2563eb",
+                    width: "52px",
+                    height: "52px",
+                    borderRadius: "14px",
+                    backgroundColor: "#FEF3C7",
+                    color: "#D97706",
                     display: "flex",
                     alignItems: "center",
                     justifyContent: "center",
-                    margin: "0 auto 1.25rem auto",
-                    boxShadow: "0 4px 12px rgba(37, 99, 235, 0.15)",
-                    fontSize: "2rem",
+                    margin: "0 auto 1.15rem auto",
                   }}
                 >
-                  👨‍💼
+                  <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z" />
+                    <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+                    <line x1="12" y1="19" x2="12" y2="23" />
+                    <line x1="8" y1="23" x2="16" y2="23" />
+                  </svg>
                 </div>
-                <h3 style={{ fontSize: "1.35rem", fontWeight: 800, color: "#0f172a", marginBottom: "0.6rem", letterSpacing: "-0.02em" }}>
-                  AI Salesman Name Required
+                <h3 style={{ fontSize: "1.25rem", fontWeight: 700, color: "#111827", marginBottom: "0.5rem", letterSpacing: "-0.02em" }}>
+                  AI Salesman name required
                 </h3>
-                <p style={{ fontSize: "0.925rem", color: "#64748b", marginBottom: "1.75rem", lineHeight: 1.6 }}>
-                  Store live hone se pehle AI Salesman ka naam rakhna zaroori hai! Please set your AI Salesman name before publishing.
+                <p style={{ fontSize: "0.9rem", color: "#4B5563", marginBottom: "1.5rem", lineHeight: 1.55 }}>
+                  Set your AI Salesman name and voice persona before publishing your storefront.
                 </p>
                 <button
                   type="button"
@@ -346,15 +356,14 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                     justifyContent: "center",
                     gap: "0.5rem",
                     width: "100%",
-                    padding: "0.85rem 1.5rem",
-                    borderRadius: "14px",
-                    backgroundColor: "#1a5c38",
-                    color: "#ffffff",
-                    fontWeight: 700,
-                    fontSize: "0.95rem",
-                    border: "none",
+                    padding: "0.8rem 1.25rem",
+                    borderRadius: "10px",
+                    backgroundColor: "#F5B700",
+                    color: "#111827",
+                    fontWeight: 600,
+                    fontSize: "0.9rem",
+                    border: "1px solid #E0A400",
                     cursor: "pointer",
-                    boxShadow: "0 4px 14px rgba(26, 92, 56, 0.3)",
                   }}
                 >
                   <span>Name Your AI Salesman</span>
@@ -387,6 +396,14 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
       )}
 
       <style jsx global>{`
+        .seller-sidebar-link:hover {
+          background-color: #F8FAFC !important;
+          color: #0F172A !important;
+        }
+        .dashboard-sidebar-close:hover {
+          background-color: #F1F5F9 !important;
+          color: #0F172A !important;
+        }
         @media (max-width: 900px) {
           .dashboard-sidebar {
             transform: translateX(-100%);
@@ -395,10 +412,10 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
             margin-left: 0 !important;
           }
           .dashboard-hamburger {
-            display: block !important;
+            display: flex !important;
           }
           .dashboard-sidebar-close {
-            display: block !important;
+            display: flex !important;
           }
           .dashboard-main-wrapper main {
             padding: 1.25rem 1rem !important;
