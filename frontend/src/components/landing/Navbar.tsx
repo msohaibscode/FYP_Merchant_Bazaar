@@ -44,15 +44,15 @@ export default function Navbar() {
         <div className="landing-navbar-container">
           {/* Left Corner: Brand Logo (Unboxed, prominent) & Name */}
           <Link href="/" className="landing-navbar-brand">
-            <Image
-              src="/brand-logo.png"
-              alt="Merchant Bazaar"
-              width={84}
-              height={56}
-              className="landing-navbar-logo"
-              unoptimized
-              priority
-            />
+              <Image
+                src="/brand-logo.png"
+                alt="Merchant Bazaar"
+                width={54}
+                height={36}
+                className="landing-navbar-logo"
+                unoptimized
+                priority
+              />
             <div className="landing-navbar-brand-text">
               <div className="landing-brand-name">
                 <span className="brand-word-merchant">Merchant</span>
@@ -185,11 +185,12 @@ export default function Navbar() {
             <div className="curtain-menu-header">
               <Link href="/" className="landing-navbar-brand" onClick={closeMenu}>
                 <Image
-                  src="/logo.png"
+                  src="/brand-logo.png"
                   alt="Merchant Bazaar"
-                  width={72}
-                  height={48}
+                  width={48}
+                  height={32}
                   className="landing-navbar-logo"
+                  unoptimized
                 />
                 <div className="landing-navbar-brand-text">
                   <div className="landing-brand-name">

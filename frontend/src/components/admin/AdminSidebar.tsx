@@ -90,9 +90,9 @@ export default function AdminSidebar({
         {/* Brand Header with Mobile Close (✕) Button */}
         <div style={{ padding: "1.25rem 1.25rem 1rem 1.25rem", borderBottom: "1px solid #f1f5f9" }}>
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "0.65rem" }}>
-            <div style={{ display: "flex", alignItems: "center", gap: "0.65rem" }}>
-              <Image src="/brand-logo.png" alt="Merchant Bazaar" width={66} height={44} style={{ width: "auto", height: "42px", objectFit: "contain" }} unoptimized />
-              <span style={{ fontSize: "1.2rem", fontWeight: 700, color: "#111827", letterSpacing: "-0.025em" }}>
+            <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
+              <Image src="/brand-logo.png" alt="Merchant Bazaar" width={48} height={32} style={{ width: "auto", height: "32px", objectFit: "contain" }} unoptimized />
+              <span style={{ fontSize: "1.0625rem", fontWeight: 700, color: "#111827", letterSpacing: "-0.025em" }}>
                 Merchant<span style={{ color: "#F5B700" }}>Bazaar</span>
               </span>
             </div>
