@@ -3513,7 +3513,6 @@ button[aria-label*="Next.js"] {
   position: relative;
   background-color: #FFFFFF;
   background-image:
-    radial-gradient(ellipse 72% 48% at 50% 24%, rgba(245, 183, 0, 0.22) 0%, rgba(253, 224, 71, 0.20) 38%, rgba(254, 243, 199, 0.28) 54%, transparent 76%),
     radial-gradient(ellipse 80% 50% at 50% 100%, rgba(241, 245, 249, 0.9) 0%, transparent 70%);
   border-bottom: 1px solid #E5E7EB;
   min-height: calc(100dvh - 58px);
@@ -3669,6 +3668,26 @@ button[aria-label*="Next.js"] {
   align-items: center;
   text-align: center;
   gap: 1.5rem;
+}
+
+.mb-hero-center::before {
+  content: "";
+  position: absolute;
+  top: -200px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 100vw;
+  max-width: 1680px;
+  height: 660px;
+  pointer-events: none;
+  z-index: -1;
+  background: radial-gradient(
+    ellipse 72% 58% at 50% 46%,
+    rgba(245, 183, 0, 0.22) 0%,
+    rgba(253, 224, 71, 0.20) 38%,
+    rgba(254, 243, 199, 0.28) 56%,
+    transparent 78%
+  );
 }
 
 .mb-hero-title-center {
@@ -4827,17 +4846,47 @@ button[aria-label*="Next.js"] {
   .mb-hero-grid-stage {
     min-height: calc(100dvh - 56px);
     padding: 2.5rem 1.25rem 3rem 1.25rem;
-    background-image: linear-gradient(180deg, #FFFFFF 0%, #F8FAFC 100%);
+    background-image:
+      radial-gradient(ellipse 95% 45% at 50% 100%, rgba(241, 245, 249, 0.85) 0%, transparent 72%);
+  }
+  .mb-hero-center::before {
+    top: -48px;
+    width: 130vw;
+    height: 300px;
+    background: radial-gradient(
+      ellipse 70% 60% at 50% 46%,
+      rgba(245, 183, 0, 0.18) 0%,
+      rgba(253, 224, 71, 0.14) 44%,
+      rgba(254, 243, 199, 0.18) 64%,
+      transparent 82%
+    );
+  }
+  .mb-hero-grid-bg {
+    background-image:
+      radial-gradient(circle, rgba(148, 163, 184, 0.32) 1px, transparent 1px),
+      linear-gradient(to right, rgba(203, 213, 225, 0.25) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(203, 213, 225, 0.25) 1px, transparent 1px);
+    background-size: 52px 52px;
   }
   .mb-hero-center {
-    gap: 1.5rem;
+    gap: 1.35rem;
+  }
+  .mb-hero-title-center {
+    font-size: clamp(1.9rem, 7.4vw, 2.35rem);
+    line-height: 1.12;
+  }
+  .mb-hero-mono-sub {
+    font-size: 0.9rem;
+    line-height: 1.5;
+    max-width: 340px;
   }
   .mb-hero-window-card {
     display: none;
   }
   .mb-btn-hero {
-    width: 100%;
-    max-width: 320px;
+    width: auto;
+    min-width: 220px;
+    max-width: 280px;
   }
   .mb-hero {
     min-height: auto;
@@ -5364,9 +5413,9 @@ button[aria-label*="Next.js"] {
   }
 }
 
-@media (max-width: 900px) {
+@media (max-width: 900px), (max-width: 1080px) and (orientation: portrait) {
   .mb-split-overlay {
-    overflow-y: auto;
+    overflow: hidden;
   }
   .mb-split-auth {
     grid-template-columns: 1fr;
@@ -5376,39 +5425,108 @@ button[aria-label*="Next.js"] {
     display: none;
   }
   .mb-split-form-panel {
-    min-height: 100dvh;
-    padding: 1rem 1.25rem 2.5rem 1.25rem;
-    justify-content: flex-start;
+    height: 100dvh;
+    padding: 3.5rem 2rem 1.5rem 2rem;
+    justify-content: center;
   }
   .mb-split-top-bar {
-    position: sticky;
-    top: 0;
-    right: auto;
-    width: 100%;
-    padding: 0.25rem 0;
-    margin-bottom: 0.5rem;
+    position: fixed;
+    top: 1rem;
+    right: 1.15rem;
+    width: auto;
+    padding: 0;
+    margin: 0;
   }
   .mb-split-curve-tl {
     display: block;
-    position: absolute;
+    position: fixed;
     top: 0;
     left: 0;
-    width: 110px;
-    height: 110px;
+    width: 150px;
+    height: 150px;
     pointer-events: none;
-    z-index: 0;
+    z-index: 1;
   }
   .mb-split-curve-br {
-    width: 110px;
-    height: 110px;
+    width: 150px;
+    height: 150px;
   }
   .mb-split-card {
-    max-width: 390px;
-    padding: 1.3rem 1.15rem;
-    border-radius: 20px;
+    max-width: min(560px, 90vw);
+    padding: 1.85rem 2rem;
+    border-radius: 24px;
+  }
+  .mb-split-tabs {
+    max-width: 420px;
+  }
+}
+
+@media (max-width: 559px) {
+  .mb-split-form-panel {
+    padding: 3rem 0.9rem 1rem 0.9rem;
+  }
+  .mb-split-top-bar {
+    top: 0.7rem;
+    right: 0.8rem;
+  }
+  .mb-split-close-icon-only {
+    width: 34px;
+    height: 34px;
+  }
+  .mb-split-curve-tl,
+  .mb-split-curve-br {
+    width: 96px;
+    height: 96px;
+  }
+  .mb-split-card {
+    max-width: 100%;
+    padding: 1.05rem 1rem;
+    border-radius: 18px;
+  }
+  .mb-split-tabs {
+    margin-bottom: 0.8rem;
+  }
+  .mb-split-tab {
+    height: 34px;
+    font-size: 0.8rem;
+  }
+  .mb-split-form-header {
+    margin-bottom: 0.75rem;
+  }
+  .mb-split-form-header h2 {
+    font-size: clamp(1.15rem, 5vw, 1.32rem);
+    margin-bottom: 0.2rem;
+  }
+  .mb-split-form-header p {
+    font-size: 0.78rem;
+    line-height: 1.35;
+  }
+  .mb-split-form {
+    gap: 0.5rem;
   }
   .mb-split-row-2 {
-    grid-template-columns: 1fr;
+    grid-template-columns: 1fr 1fr;
+    gap: 0.55rem;
+  }
+  .mb-split-auth .form-label {
+    font-size: 0.75rem;
+    margin-bottom: 0.15rem;
+  }
+  .mb-split-auth .form-input {
+    height: 37px;
+    font-size: 0.8125rem;
+    padding: 0 0.65rem 0 2.1rem;
+  }
+  .mb-input-icon {
+    left: 0.65rem;
+  }
+  .mb-split-auth .slug-suffix {
+    font-size: 0.72rem;
+    padding: 0 0.6rem;
+  }
+  .mb-split-footer-note {
+    margin-top: 0.55rem;
+    font-size: 0.78rem;
   }
 }
 
