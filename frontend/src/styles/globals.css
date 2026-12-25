@@ -3513,7 +3513,7 @@ button[aria-label*="Next.js"] {
   position: relative;
   background-color: #FFFFFF;
   background-image:
-    radial-gradient(ellipse 72% 48% at 50% 24%, rgba(245, 183, 0, 0.13) 0%, rgba(254, 243, 199, 0.28) 42%, transparent 74%),
+    radial-gradient(ellipse 72% 48% at 50% 24%, rgba(245, 183, 0, 0.22) 0%, rgba(253, 224, 71, 0.20) 38%, rgba(254, 243, 199, 0.28) 54%, transparent 76%),
     radial-gradient(ellipse 80% 50% at 50% 100%, rgba(241, 245, 249, 0.9) 0%, transparent 70%);
   border-bottom: 1px solid #E5E7EB;
   min-height: calc(100dvh - 58px);
