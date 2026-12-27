@@ -140,34 +140,23 @@ def _normalize_cat_tokens(val: str) -> set[str]:
 
 
 def _category_matches(prod_cat: str | None, prod_name: str | None, locked_cat: str) -> bool:
-    lc = (locked_cat or "").strip().lower()
-    if not lc:
-        return True
-    pc = (prod_cat or "").strip().lower()
-    pn = (prod_name or "").strip().lower()
-    lc_tokens = _normalize_cat_tokens(lc)
-    pc_tokens = _normalize_cat_tokens(pc)
-    if pc and (pc == lc or lc in pc or pc in lc or bool(lc_tokens & pc_tokens)):
-        return True
-    # Only allow name-stem match when product category matches OR product is uncategorized
-    if not pc:
-        pn_tokens = _normalize_cat_tokens(pn)
-        return bool(lc_tokens & pn_tokens)
-    return False
+    from app.services.assistant_tools import _category_matches_target
+    return _category_matches_target(prod_cat, prod_name, locked_cat)
 
 
 def _detect_store_category(db: Optional[Session], store_id, user_message: str) -> Optional[str]:
-    """Matches an active store Category row (exact or singular/plural stem) against user's message."""
-    if db is None or not user_message:
+    """Matches an active DB Category row OR infers canonical category from user query when DB has 0 categories."""
+    if not user_message:
         return None
+    from app.services.assistant_tools import infer_category_from_text
+
     cat_names: list[str] = []
-    try:
-        from app.models.category import Category
-        cat_names = [c for c in db.scalars(select(Category.name).where(Category.store_id == store_id)).all() if c]
-    except Exception:
-        cat_names = []
-    if not cat_names:
-        return None
+    if db is not None:
+        try:
+            from app.models.category import Category
+            cat_names = [c for c in db.scalars(select(Category.name).where(Category.store_id == store_id)).all() if c]
+        except Exception:
+            cat_names = []
 
     msg_lower = user_message.lower()
     msg_tokens = _normalize_cat_tokens(msg_lower)
@@ -178,7 +167,9 @@ def _detect_store_category(db: Optional[Session], store_id, user_message: str) -
         c_tokens = _normalize_cat_tokens(cl)
         if any(len(t) >= 3 and t in msg_tokens for t in c_tokens):
             return c_name
-    return None
+
+    # Fallback when DB categories are missing/empty (e.g. sohaibstore with 0 categories):
+    return infer_category_from_text(user_message)
 
 
 def _get_locked_category_candidates(db: Optional[Session], store_id, category_name: str) -> list[dict]:

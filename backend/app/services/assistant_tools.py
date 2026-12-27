@@ -494,6 +494,66 @@ TOOL_SCHEMAS: List[Dict[str, Any]] = [
 
 # ── Individual Tool Implementations ───────────────────────────────────────────
 
+_INFERRED_CATEGORY_RULES: list[tuple[str, tuple[str, ...]]] = [
+    ("Watches", ("watch", "watches", "ghari", "ghadi", "ghariyan", "wristwatch", "timepiece")),
+    ("Headphones", ("headphone", "headphones", "earbud", "earbuds", "earphone", "earphones", "airpod", "airpods", "handsfree")),
+    ("Rings", ("ring", "rings", "angoothi")),
+    ("Wallets", ("wallet", "wallets", "batwa")),
+    ("Bags", ("bag", "bags", "handbag", "handbags", "tote", "purse", "backpack")),
+    ("Dupattas", ("dupatta", "dupattas", "scarf", "shawl")),
+    ("Shoes", ("shoe", "shoes", "sneaker", "sneakers", "joota", "jootay", "sandal", "sandals", "chappal")),
+    ("Sunglasses", ("sunglass", "sunglasses", "glasses", "chashma", "goggles")),
+    ("Bottles", ("bottle", "bottles", "flask", "thermos")),
+    ("Kurtas", ("kurta", "kurtas", "kameez")),
+    ("Chains", ("chain", "chains", "necklace", "locket")),
+]
+
+
+def infer_category_from_text(text: Optional[str]) -> Optional[str]:
+    """Infers canonical category from product name or user query when DB category_id is NULL."""
+    import re as _re
+    tokens = set(_re.findall(r"[a-z0-9]+", (text or "").lower()))
+    if not tokens:
+        return None
+    for canonical, kws in _INFERRED_CATEGORY_RULES:
+        for kw in kws:
+            if kw in tokens:
+                return canonical
+    # Substring fallback for concatenated product names (e.g. "smartwatch")
+    raw = (text or "").lower()
+    for canonical, kws in _INFERRED_CATEGORY_RULES:
+        for kw in kws:
+            if len(kw) >= 4 and kw in raw:
+                return canonical
+    return None
+
+
+def effective_product_category(prod: Any) -> Optional[str]:
+    """Returns DB category name if present, otherwise infers from product name."""
+    if isinstance(prod, dict):
+        explicit = str(prod.get("category_name") or prod.get("category") or "").strip()
+        return explicit or infer_category_from_text(prod.get("name"))
+    cat_obj = getattr(prod, "category", None)
+    explicit = str(getattr(cat_obj, "name", "") or "").strip() if cat_obj else ""
+    return explicit or infer_category_from_text(getattr(prod, "name", None))
+
+
+def _category_matches_target(prod_cat: Optional[str], prod_name: Optional[str], target_cat: Optional[str]) -> bool:
+    tc = (target_cat or "").strip().lower()
+    if not tc:
+        return True
+    inferred_target = (infer_category_from_text(tc) or tc).lower()
+    inferred_prod = (prod_cat or infer_category_from_text(prod_name) or "").strip().lower()
+    if inferred_prod:
+        if inferred_prod == tc or inferred_prod == inferred_target:
+            return True
+        if tc in inferred_prod or inferred_prod in tc or inferred_target in inferred_prod or inferred_prod in inferred_target:
+            return True
+    tc_stem = tc.rstrip("es").rstrip("s") if len(tc) > 3 else tc
+    pn = (prod_name or "").strip().lower()
+    return len(tc_stem) >= 4 and tc_stem in pn
+
+
 def search_products(
     store_id: UUID,
     db: Session,
@@ -549,12 +609,26 @@ def search_products(
             if not include_out_of_stock:
                 stmt = stmt.where(Product.stock_quantity > 0)
 
-            # Category filter
+            # Category filter — support explicit Category rows AND fallback inferred keyword matching
+            # when products have category_id IS NULL (zero categories in store).
             if cat:
                 safe_cat = cat.strip().lower()[:100]
-                stmt = stmt.join(Category, Product.category_id == Category.id).where(
+                inferred_cat = infer_category_from_text(safe_cat)
+                cat_terms = {safe_cat}
+                if inferred_cat:
+                    for canon, kws in _INFERRED_CATEGORY_RULES:
+                        if canon.lower() == inferred_cat.lower():
+                            cat_terms.update(kws)
+                kw_or = [Product.name.ilike(f"%{t}%") for t in cat_terms]
+                cat_name_match = select(Category.id).where(
                     Category.store_id == store_id,
                     Category.name.ilike(f"%{safe_cat}%"),
+                )
+                stmt = stmt.where(
+                    or_(
+                        Product.category_id.in_(cat_name_match),
+                        *kw_or,
+                    )
                 )
 
             # Price filters
@@ -728,7 +802,7 @@ def search_products(
             for v in p.variants
         ]
 
-        cat_name = p.category.name if p.category else None
+        cat_name = effective_product_category(p)
         result.append({
             "id": str(p.id),
             "name": p.name,
@@ -1492,7 +1566,7 @@ def show_all_products(store_id: UUID, db: Session, in_stock_only: bool = True) -
         products = db.scalars(stmt).unique().all() if db is not None else []
         results = []
         for p in products:
-            cat_name = p.category.name if getattr(p, "category", None) else None
+            cat_name = effective_product_category(p)
             results.append({
                 "id": str(p.id),
                 "name": p.name,
@@ -1925,26 +1999,11 @@ def execute_tool(
                 include_out_of_stock=False,
             )
 
-            # Normalize category key (search_products emits category_name; custom/show_all may emit category)
-            # and strictly filter in-memory against locked category & stock > 0.
-            def _cat_match(prod: Dict[str, Any], target_cat: str) -> bool:
-                tc = (target_cat or "").strip().lower()
-                if not tc:
-                    return True
-                tc_stem = tc.rstrip("es").rstrip("s") if len(tc) > 3 else tc
-                pc = str(prod.get("category_name") or prod.get("category") or "").strip().lower()
-                pn = str(prod.get("name") or "").strip().lower()
-                return (
-                    pc == tc
-                    or (tc in pc)
-                    or (bool(pc) and pc in tc)
-                    or (len(tc_stem) >= 4 and (tc_stem in pc or tc_stem in pn))
-                )
-
+            # Normalize category key + inferred product-name category when DB category_id is NULL
             raw_results = [
                 p for p in (result.get("results") or [])
                 if int(p.get("stock_quantity", 0) or 0) > 0
-                and (not locked_cat or _cat_match(p, str(locked_cat)))
+                and (not locked_cat or _category_matches_target(p.get("category_name") or p.get("category"), p.get("name"), str(locked_cat)))
             ]
             result["results"] = raw_results
             result["count"] = len(raw_results)
