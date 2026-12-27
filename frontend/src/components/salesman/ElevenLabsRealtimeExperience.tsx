@@ -4,19 +4,23 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { ConversationProvider, useConversation } from "@elevenlabs/react";
 import api from "@/lib/api";
 import { useReducedMotion } from "@/hooks/useReducedMotion";
-import AssistantPanel from "./AssistantPanel";
+import AnimatedSalesmanCharacter from "./AnimatedSalesmanCharacter";
+import { ProductMiniCard, OrderCollectionCard } from "./PanelOverlays";
 import { useSalesmanActions } from "./useSalesmanActions";
 import { buildElevenLabsClientTools } from "./elevenlabsClientTools";
 import {
-  agentDisabledKey,
   customerNameKey,
-  findVoiceOption,
   formatSalesmanName,
-  manualModeKey,
-  resolveAssistantUiState,
   resolveCharacterAnimation,
-  voicePrefKey,
 } from "./salesmanState";
+
+interface TranscriptLine {
+  id: string;
+  role: "agent" | "user";
+  text: string;
+}
+
+type MicPermissionState = "unknown" | "granted" | "denied";
 
 function ElevenLabsSessionInner({
   subdomain,
@@ -33,29 +37,39 @@ function ElevenLabsSessionInner({
 }) {
   const reducedMotion = useReducedMotion();
   const actions = useSalesmanActions(subdomain);
+  const displaySalesmanName = formatSalesmanName(salesmanName, "Ahamd");
 
+  // Collapsed side icon by default so storefront products remain unobstructed until tapped.
+  const [collapsed, setCollapsed] = useState(true);
+  const [isNarrow, setIsNarrow] = useState(false);
   const [paused, setPaused] = useState(false);
   const pausedRef = useRef(false);
   const [, setLockedCategory] = useState<string | null>(null);
-  const [agentDisabled, setAgentDisabled] = useState(false);
-  const [manualMode, setManualMode] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
-  const [selectedVoiceId, setSelectedVoiceId] = useState<string | null>(null);
-  const [replyText, setReplyText] = useState(
-    `Assalam-o-Alaikum! Main ${formatSalesmanName(salesmanName, "Ahamd")} hoon, ${storeName} ka AI Salesman.`
-  );
-  const [finalTranscript, setFinalTranscript] = useState("");
-  const [errorText, setErrorText] = useState("");
   const [connecting, setConnecting] = useState(false);
+  const [micPerm, setMicPerm] = useState<MicPermissionState>("unknown");
+  const [errorText, setErrorText] = useState("");
+  const [transcriptLines, setTranscriptLines] = useState<TranscriptLine[]>([
+    {
+      id: "welcome-hint",
+      role: "agent",
+      text: `Assalam-o-Alaikum! Main ${displaySalesmanName} hoon. Baat shuru karne ke liye Start Talking dabayein — main pehle aap ka naam jaanoonga.`,
+    },
+  ]);
 
   useEffect(() => {
-    try {
-      setAgentDisabled(sessionStorage.getItem(agentDisabledKey(subdomain)) === "1");
-      setManualMode(sessionStorage.getItem(manualModeKey(subdomain)) === "1");
-      const pref = localStorage.getItem(voicePrefKey(subdomain));
-      setSelectedVoiceId(pref && findVoiceOption(pref) ? pref : null);
-    } catch {}
-  }, [subdomain]);
+    if (typeof window === "undefined" || !window.matchMedia) return;
+    const mq = window.matchMedia("(max-width: 900px)");
+    const apply = () => setIsNarrow(mq.matches);
+    apply();
+    mq.addEventListener("change", apply);
+    const onCollapseForCard = () => setCollapsed(true);
+    window.addEventListener("salesman:collapse_for_card", onCollapseForCard);
+    return () => {
+      mq.removeEventListener("change", apply);
+      window.removeEventListener("salesman:collapse_for_card", onCollapseForCard);
+    };
+  }, []);
 
   const setPausedSynced = useCallback((next: boolean) => {
     pausedRef.current = next;
@@ -69,57 +83,109 @@ function ElevenLabsSessionInner({
         setPaused: setPausedSynced,
         setLockedCategory,
         onStatusMessage: (msg) => {
-          if (msg === "Paused") setReplyText("Paused — tap Resume to continue.");
+          setTranscriptLines((prev) => [
+            ...prev.slice(-14),
+            { id: `sys-${Date.now()}`, role: "agent", text: msg === "Paused" ? "Paused — waiting silently." : "Resumed." },
+          ]);
         },
       }),
     [setPausedSynced],
   );
 
+  const resolvedCustomerName = useMemo(() => {
+    if (customerName && customerName.trim()) return customerName.trim();
+    if (typeof window !== "undefined") {
+      try {
+        const stored = localStorage.getItem(customerNameKey(subdomain));
+        if (stored && stored.trim()) return stored.trim();
+      } catch {}
+    }
+    return undefined;
+  }, [customerName, subdomain]);
+
   const conversation = useConversation({
     micMuted: isMuted || paused,
     onConnect: () => {
+      console.log("[ElevenLabs][Session] Connected", { store_slug: subdomain, salesman_name: displaySalesmanName });
       setConnecting(false);
       setErrorText("");
+      // Remind agent to open with short greeting + ask customer name first (no unprompted product dump)
+      try {
+        if (!resolvedCustomerName) {
+          conversation.sendContextualUpdate(
+            `You are ${displaySalesmanName} at ${storeName}. Start by warmly greeting the customer in Urdu and asking their name first before recommending or opening any product.`
+          );
+        }
+      } catch {}
     },
     onDisconnect: () => {
+      console.log("[ElevenLabs][Session] Disconnected");
       setConnecting(false);
     },
     onError: (msg) => {
       setConnecting(false);
-      setErrorText(typeof msg === "string" ? msg : "ElevenLabs connection error.");
+      const errStr = typeof msg === "string" ? msg : "ElevenLabs connection error.";
+      console.warn("[ElevenLabs][Session] Error:", errStr);
+      setErrorText(errStr);
     },
     onMessage: (evt) => {
       if (!evt || typeof evt !== "object") return;
       const e = evt as { source?: string; message?: string };
-      if (e.source === "user" && e.message) setFinalTranscript(e.message);
-      if (e.source === "ai" && e.message) setReplyText(e.message);
+      const txt = (e.message || "").trim();
+      if (!txt) return;
+      const role: "agent" | "user" = e.source === "user" ? "user" : "agent";
+      setTranscriptLines((prev) => [...prev.slice(-14), { id: `${Date.now()}-${Math.random()}`, role, text: txt }]);
     },
   });
 
   const isConnected = conversation.status === "connected";
-  const isListening = isConnected && !isMuted && !paused && !conversation.isSpeaking;
+  const isSpeaking = isConnected && conversation.isSpeaking;
+  const isListening = isConnected && !isMuted && !paused && !isSpeaking;
 
-  const startElevenLabsCall = useCallback(async () => {
+  // Test/runtime inspection hook for status/client tools without touching production UI behavior
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    (window as any).__mbElevenLabsTools = clientTools;
+    return () => {
+      try { delete (window as any).__mbElevenLabsTools; } catch {}
+    };
+  }, [clientTools]);
+
+  const startTalking = useCallback(async () => {
     if (isConnected || connecting) return;
     setConnecting(true);
     setErrorText("");
+
+    // Explicitly request mic permission on user tap before starting ElevenLabs session
+    if (typeof navigator !== "undefined" && navigator.mediaDevices?.getUserMedia) {
+      try {
+        const probeStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        probeStream.getTracks().forEach((t) => t.stop());
+        setMicPerm("granted");
+      } catch {
+        setMicPerm("denied");
+        setConnecting(false);
+        setErrorText("Microphone permission denied. Please allow mic access in Chrome to talk.");
+        return;
+      }
+    }
+
     try {
-      const res = await api.post("/assistant/elevenlabs/signed_url", { store_slug: subdomain });
+      const res = await api.post("/assistant/elevenlabs/signed_url", {
+        store_slug: subdomain,
+        ...(resolvedCustomerName ? { customer_name: resolvedCustomerName } : {}),
+      });
       const signedUrl = res.data?.signed_url;
       if (!signedUrl) {
         throw new Error("Missing signed URL from server.");
       }
       const dyn = res.data?.dynamic_variables || {};
-      const resolvedCustomerName =
-        customerName ||
-        (typeof window !== "undefined" ? localStorage.getItem(customerNameKey(subdomain)) : null) ||
-        undefined;
 
       await conversation.startSession({
         signedUrl,
         clientTools,
         dynamicVariables: {
-          salesman_name: dyn.salesman_name || formatSalesmanName(salesmanName, "Ahamd"),
+          salesman_name: dyn.salesman_name || displaySalesmanName,
           store_name: dyn.store_name || storeName,
           store_slug: dyn.store_slug || subdomain,
           ...(resolvedCustomerName ? { customer_name: resolvedCustomerName } : {}),
@@ -127,148 +193,311 @@ function ElevenLabsSessionInner({
       });
     } catch (err: any) {
       setConnecting(false);
-      setErrorText(err?.response?.data?.detail || err?.message || "Unable to connect ElevenLabs.");
+      setErrorText(err?.response?.data?.detail || err?.message || "Unable to start ElevenLabs call.");
     }
-  }, [isConnected, connecting, subdomain, customerName, conversation, clientTools, salesmanName, storeName]);
+  }, [isConnected, connecting, subdomain, resolvedCustomerName, conversation, clientTools, displaySalesmanName, storeName]);
 
-  const toggleMic = useCallback(() => {
-    if (!isConnected) {
-      void startElevenLabsCall();
-      return;
-    }
+  const endCall = useCallback(() => {
+    setPausedSynced(false);
+    setConnecting(false);
     try {
       conversation.endSession();
     } catch {}
-  }, [isConnected, startElevenLabsCall, conversation]);
+  }, [conversation, setPausedSynced]);
 
-  const signals = useMemo(
-    () => ({
-      agentDisabled,
-      manualMode,
-      paused,
-      muted: isMuted,
-      isSpeaking: conversation.isSpeaking,
-      isTranscribing: connecting,
-      isUserSpeaking: isListening && conversation.isListening,
-      isListening,
-      micPermissionDenied: false,
-    }),
-    [agentDisabled, manualMode, paused, isMuted, conversation.isSpeaking, connecting, isListening, conversation.isListening],
-  );
+  const characterState = resolveCharacterAnimation({
+    agentDisabled: false,
+    manualMode: false,
+    paused,
+    muted: isMuted,
+    isSpeaking,
+    isTranscribing: connecting,
+    isUserSpeaking: isListening,
+    isListening,
+    micPermissionDenied: micPerm === "denied",
+  });
 
-  const characterState = resolveCharacterAnimation(signals);
-  const uiState = resolveAssistantUiState(signals);
-  const statusLabel =
-    uiState === "SPEAKING"
-      ? "🗣️ Speaking with you"
-      : uiState === "THINKING"
-      ? "⚙️ Connecting…"
-      : uiState === "LISTENING"
-      ? "👂 Listening to you"
-      : uiState === "MUTED"
-      ? "🔇 Muted"
-      : uiState === "PAUSED"
-      ? "⏸ Paused"
-      : "🟢 Tap Mic to talk";
+  const statusText = paused
+    ? "Paused"
+    : connecting
+    ? "Connecting..."
+    : isSpeaking
+    ? "Speaking"
+    : isListening
+    ? "Listening"
+    : isConnected
+    ? "Connected"
+    : "Ready";
 
-  if (agentDisabled || manualMode) {
+  /* ── Default compact side icon (leaves storefront completely open) ── */
+  if (collapsed) {
     return (
       <button
         type="button"
-        onClick={() => {
-          setAgentDisabled(false);
-          setManualMode(false);
-          try {
-            sessionStorage.removeItem(agentDisabledKey(subdomain));
-            sessionStorage.removeItem(manualModeKey(subdomain));
-          } catch {}
-        }}
-        aria-label="Reactivate AI Salesman"
+        data-testid="elevenlabs-icon"
+        onClick={() => setCollapsed(false)}
+        aria-label={`Open ${displaySalesmanName} ElevenLabs Voice Salesman`}
         style={{
           position: "fixed",
-          bottom: "20px",
-          left: "20px",
-          zIndex: 9999,
+          bottom: isNarrow ? "16px" : "20px",
+          right: isNarrow ? "16px" : "20px",
+          height: isNarrow ? "52px" : "44px",
+          width: isNarrow ? "52px" : "auto",
+          padding: isNarrow ? 0 : "0 0.95rem",
+          zIndex: 9998,
           background: primaryColor,
-          color: "#fff",
+          color: "#ffffff",
           border: "none",
           borderRadius: "9999px",
-          padding: "0.5rem 1rem",
-          fontWeight: 700,
-          fontSize: "0.8rem",
-          boxShadow: "0 6px 20px rgba(0,0,0,0.2)",
+          boxShadow: isConnected
+            ? `0 0 0 4px ${primaryColor}33, 0 8px 22px rgba(0,0,0,0.22)`
+            : "0 8px 22px rgba(0,0,0,0.2)",
           cursor: "pointer",
           display: "flex",
           alignItems: "center",
-          gap: "0.4rem",
+          justifyContent: "center",
+          gap: "0.45rem",
+          fontWeight: 700,
+          fontSize: "0.8rem",
         }}
       >
-        <span style={{ fontSize: "1.1rem" }}>👨‍💼</span>
-        <span>AI Salesman</span>
+        <span style={{ fontSize: isNarrow ? "1.35rem" : "1.05rem" }} aria-hidden="true">
+          🎙️
+        </span>
+        {!isNarrow && <span>{isConnected ? `${displaySalesmanName} · ${statusText}` : `Talk to ${displaySalesmanName}`}</span>}
       </button>
     );
   }
 
+  /* ── Dedicated ElevenLabs Realtime Panel (zero pipeline Mic Off / text input) ── */
+  const panelStyle: React.CSSProperties = isNarrow
+    ? {
+        position: "fixed",
+        left: 0,
+        right: 0,
+        bottom: 0,
+        width: "100%",
+        maxWidth: "100vw",
+        maxHeight: "42vh",
+        overflowY: "auto",
+        borderRadius: "16px 16px 0 0",
+        padding: "0.65rem 0.85rem",
+        zIndex: 9998,
+      }
+    : {
+        position: "fixed",
+        right: "20px",
+        bottom: "20px",
+        width: "290px",
+        borderRadius: "16px",
+        padding: "0.85rem",
+        zIndex: 9998,
+      };
+
   return (
-    <AssistantPanel
-      storeName={storeName}
-      salesmanName={formatSalesmanName(salesmanName, "Ahamd")}
-      primaryColor={primaryColor}
-      characterState={characterState}
-      statusLabel={statusLabel}
-      replyText={replyText}
-      partialTranscript=""
-      finalTranscript={finalTranscript}
-      micError={errorText}
-      sttError=""
-      reducedMotion={reducedMotion}
-      isListening={isListening}
-      isSpeaking={conversation.isSpeaking}
-      isMuted={isMuted}
-      isPaused={paused}
-      isStopped={paused}
-      isSending={connecting}
-      lang="ur-PK"
-      selectedVoiceId={selectedVoiceId}
-      actions={actions}
-      onToggleMic={toggleMic}
-      onSendMessage={(text) => {
-        if (isConnected) {
-          conversation.sendUserMessage(text);
-          setFinalTranscript(text);
-        } else {
-          setErrorText("Tap Mic On to connect ElevenLabs Realtime first.");
-        }
+    <aside
+      aria-label="ElevenLabs Realtime Voice Salesman"
+      data-testid="elevenlabs-panel"
+      style={{
+        background: "#ffffff",
+        border: `2px solid ${primaryColor}25`,
+        boxShadow: "0 10px 30px rgba(0,0,0,0.16)",
+        boxSizing: "border-box",
+        fontFamily: "var(--font-geist-sans), sans-serif",
+        ...panelStyle,
       }}
-      onToggleMute={() => {
-        const next = !isMuted;
-        setIsMuted(next);
-        try {
-          conversation.setVolume({ volume: next ? 0 : 1 });
-        } catch {}
-      }}
-      onStopSpeaking={() => setPausedSynced(true)}
-      onTogglePause={() => setPausedSynced(!paused)}
-      onResume={() => setPausedSynced(false)}
-      onDisableAgent={() => {
-        try {
-          if (isConnected) conversation.endSession();
-        } catch {}
-        setAgentDisabled(true);
-        try { sessionStorage.setItem(agentDisabledKey(subdomain), "1"); } catch {}
-      }}
-      onManualMode={() => {
-        try {
-          if (isConnected) conversation.endSession();
-        } catch {}
-        setManualMode(true);
-        try { sessionStorage.setItem(manualModeKey(subdomain), "1"); } catch {}
-      }}
-      onLanguageSwitch={() => {}}
-      onVoicePreview={() => {}}
-      onVoiceSelect={(vid) => setSelectedVoiceId(vid || null)}
-      onReactivateWelcome={() => {}}
-    />
+    >
+      {/* Header */}
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "0.5rem" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: "0.45rem", minWidth: 0 }}>
+          <AnimatedSalesmanCharacter
+            state={characterState}
+            size={isNarrow ? 34 : 42}
+            primaryColor={primaryColor}
+            reducedMotion={reducedMotion}
+          />
+          <div style={{ minWidth: 0 }}>
+            <div style={{ fontSize: "0.78rem", fontWeight: 800, color: "#111827", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+              {displaySalesmanName} · {storeName}
+            </div>
+            <div style={{ display: "flex", alignItems: "center", gap: "0.35rem", marginTop: "2px" }}>
+              <span
+                data-testid="elevenlabs-status"
+                style={{
+                  fontSize: "0.66rem",
+                  fontWeight: 700,
+                  padding: "1px 6px",
+                  borderRadius: "9999px",
+                  background: isConnected ? "#dcfce7" : "#f3f4f6",
+                  color: isConnected ? "#166534" : "#374151",
+                }}
+              >
+                {statusText}
+              </span>
+              <span style={{ fontSize: "0.64rem", color: micPerm === "denied" ? "#b91c1c" : "#6b7280" }}>
+                Mic: {micPerm === "granted" ? "Allowed" : micPerm === "denied" ? "Blocked" : "Ready"}
+              </span>
+            </div>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={() => setCollapsed(true)}
+          aria-label="Minimize panel"
+          style={{
+            background: "transparent",
+            border: "none",
+            color: "#9ca3af",
+            fontSize: "1.15rem",
+            cursor: "pointer",
+            lineHeight: 1,
+          }}
+        >
+          &times;
+        </button>
+      </div>
+
+      {/* Live transcript lines */}
+      <div
+        data-testid="elevenlabs-transcript"
+        style={{
+          marginTop: "0.55rem",
+          background: "#f9fafb",
+          borderRadius: "10px",
+          padding: "0.5rem 0.6rem",
+          maxHeight: isNarrow ? "92px" : "130px",
+          overflowY: "auto",
+          display: "flex",
+          flexDirection: "column",
+          gap: "0.35rem",
+          borderLeft: `3px solid ${primaryColor}`,
+        }}
+      >
+        {transcriptLines.map((line) => (
+          <div
+            key={line.id}
+            style={{
+              fontSize: "0.73rem",
+              lineHeight: 1.38,
+              color: line.role === "user" ? "#4b5563" : "#111827",
+              fontWeight: line.role === "user" ? 500 : 600,
+            }}
+          >
+            {line.role === "user" ? `You: ${line.text}` : line.text}
+          </div>
+        ))}
+      </div>
+
+      {/* Product / Order overlay from client tools */}
+      {!isNarrow && actions.recommendedProduct && !actions.orderField && (
+        <ProductMiniCard
+          product={actions.recommendedProduct}
+          primaryColor={primaryColor}
+          onView={() =>
+            window.dispatchEvent(
+              new CustomEvent("salesman:action", {
+                detail: { action: "open_product", product: actions.recommendedProduct, userInitiated: true },
+              })
+            )
+          }
+        />
+      )}
+      {actions.orderField && (
+        <OrderCollectionCard field={actions.orderField} summary={actions.orderSummary} primaryColor={primaryColor} />
+      )}
+
+      {errorText && (
+        <div role="alert" style={{ fontSize: "0.68rem", color: "#b91c1c", marginTop: "0.4rem", lineHeight: 1.35 }}>
+          {errorText}
+        </div>
+      )}
+
+      {/* Primary Start Talking / Connected Controls (no pipeline Mic Off / Type a message) */}
+      <div style={{ display: "flex", gap: "0.4rem", marginTop: "0.6rem" }}>
+        {!isConnected ? (
+          <button
+            type="button"
+            data-testid="elevenlabs-start-btn"
+            disabled={connecting}
+            onClick={() => void startTalking()}
+            style={{
+              flex: 1,
+              padding: "0.55rem 0.75rem",
+              borderRadius: "10px",
+              border: "none",
+              background: primaryColor,
+              color: "#ffffff",
+              fontSize: "0.78rem",
+              fontWeight: 800,
+              cursor: connecting ? "wait" : "pointer",
+              opacity: connecting ? 0.75 : 1,
+            }}
+          >
+            {connecting ? "Connecting Voice..." : "🎙️ Start Talking"}
+          </button>
+        ) : (
+          <>
+            <button
+              type="button"
+              data-testid="elevenlabs-pause-btn"
+              onClick={() => setPausedSynced(!paused)}
+              style={{
+                flex: 1,
+                padding: "0.45rem 0.4rem",
+                borderRadius: "8px",
+                border: "1px solid #d1d5db",
+                background: paused ? "#fef3c7" : "#ffffff",
+                color: paused ? "#92400e" : "#111827",
+                fontSize: "0.72rem",
+                fontWeight: 700,
+                cursor: "pointer",
+              }}
+            >
+              {paused ? "▶ Resume" : "⏸ Pause"}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const next = !isMuted;
+                setIsMuted(next);
+                try {
+                  conversation.setVolume({ volume: next ? 0 : 1 });
+                } catch {}
+              }}
+              style={{
+                padding: "0.45rem 0.55rem",
+                borderRadius: "8px",
+                border: "1px solid #d1d5db",
+                background: "#ffffff",
+                color: "#374151",
+                fontSize: "0.72rem",
+                fontWeight: 700,
+                cursor: "pointer",
+              }}
+            >
+              {isMuted ? "🔇" : "🔊"}
+            </button>
+            <button
+              type="button"
+              data-testid="elevenlabs-end-btn"
+              onClick={endCall}
+              style={{
+                padding: "0.45rem 0.7rem",
+                borderRadius: "8px",
+                border: "none",
+                background: "#dc2626",
+                color: "#ffffff",
+                fontSize: "0.72rem",
+                fontWeight: 800,
+                cursor: "pointer",
+              }}
+            >
+              End
+            </button>
+          </>
+        )}
+      </div>
+    </aside>
   );
 }
 

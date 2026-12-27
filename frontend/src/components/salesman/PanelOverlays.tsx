@@ -64,7 +64,7 @@ export function ProductMiniCard({
           {product.name}
         </div>
         <div style={{ fontSize: "0.78rem", fontWeight: 800, color: primaryColor }}>
-          Rs {Number(product.price).toLocaleString()}
+          {Number.isFinite(Number(product.price)) ? `Rs ${Number(product.price).toLocaleString()}` : "Price on card"}
         </div>
       </div>
       <button

@@ -331,7 +331,7 @@ export default function AssistantPanel({
           onView={() =>
             window.dispatchEvent(
               new CustomEvent("salesman:action", {
-                detail: { action: "open_product", product: actions.recommendedProduct },
+                detail: { action: "open_product", product: actions.recommendedProduct, userInitiated: true },
               })
             )
           }

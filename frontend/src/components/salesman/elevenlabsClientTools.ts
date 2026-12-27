@@ -48,6 +48,7 @@ export function buildElevenLabsClientTools(deps: ElevenLabsClientToolDeps) {
 
   return {
     show_product: ({ product_id }: { product_id?: string }) => {
+      console.log("[ElevenLabs][ClientTool] show_product", { product_id, paused: deps.getPaused() });
       if (deps.getPaused()) {
         return JSON.stringify({ ok: false, reason: "paused", message: "Salesman is paused; screen movement blocked." });
       }
@@ -56,19 +57,25 @@ export function buildElevenLabsClientTools(deps: ElevenLabsClientToolDeps) {
         return JSON.stringify({ ok: false, reason: "missing_product_id" });
       }
       let prodName = "";
+      let prodPrice: number | undefined;
+      let prodImage: string | undefined;
       if (typeof document !== "undefined") {
         const card = document.querySelector(`[data-product-id="${pid}"]`) as HTMLElement | null;
         prodName = card?.getAttribute("data-product-name") || "";
+        const rawPrice = Number(card?.getAttribute("data-product-price") || "");
+        if (Number.isFinite(rawPrice) && rawPrice > 0) prodPrice = rawPrice;
+        prodImage = card?.getAttribute("data-product-image") || undefined;
       }
       dispatchAction({
         action: "highlight_product",
-        product: { id: pid, name: prodName },
+        product: { id: pid, name: prodName, ...(prodPrice !== undefined ? { price: prodPrice } : {}), ...(prodImage ? { image_url: prodImage } : {}) },
         deferScroll: false,
       });
       return JSON.stringify({ ok: true, action: "highlight_product", product_id: pid, product_name: prodName || null });
     },
 
     show_category: ({ category }: { category?: string }) => {
+      console.log("[ElevenLabs][ClientTool] show_category", { category, paused: deps.getPaused() });
       if (deps.getPaused()) {
         return JSON.stringify({ ok: false, reason: "paused", message: "Salesman is paused; screen movement blocked." });
       }
@@ -94,10 +101,16 @@ export function buildElevenLabsClientTools(deps: ElevenLabsClientToolDeps) {
               inferred === targetCanon
             );
           })
-          .map((el) => ({
-            id: el.getAttribute("data-product-id") || "",
-            name: el.getAttribute("data-product-name") || "",
-          }))
+          .map((el) => {
+            const rawPrice = Number(el.getAttribute("data-product-price") || "");
+            const img = el.getAttribute("data-product-image") || "";
+            return {
+              id: el.getAttribute("data-product-id") || "",
+              name: el.getAttribute("data-product-name") || "",
+              ...(Number.isFinite(rawPrice) && rawPrice > 0 ? { price: rawPrice } : {}),
+              ...(img ? { image_url: img } : {}),
+            };
+          })
           .filter((x) => Boolean(x.id));
       }
 
@@ -118,6 +131,7 @@ export function buildElevenLabsClientTools(deps: ElevenLabsClientToolDeps) {
     },
 
     open_checkout: () => {
+      console.log("[ElevenLabs][ClientTool] open_checkout", { paused: deps.getPaused() });
       if (deps.getPaused()) {
         return JSON.stringify({ ok: false, reason: "paused" });
       }
@@ -126,6 +140,7 @@ export function buildElevenLabsClientTools(deps: ElevenLabsClientToolDeps) {
     },
 
     pause_salesman: () => {
+      console.log("[ElevenLabs][ClientTool] pause_salesman");
       deps.setPaused(true);
       if (typeof window !== "undefined") {
         window.dispatchEvent(new CustomEvent("salesman:cancel_actions"));
@@ -135,6 +150,7 @@ export function buildElevenLabsClientTools(deps: ElevenLabsClientToolDeps) {
     },
 
     resume_salesman: () => {
+      console.log("[ElevenLabs][ClientTool] resume_salesman");
       deps.setPaused(false);
       deps.onStatusMessage?.("Resumed");
       return JSON.stringify({ ok: true, state: "active" });

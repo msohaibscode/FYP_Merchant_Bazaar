@@ -125,8 +125,8 @@ function StorefrontContent({ slug }: { slug: string }) {
     const safeTop = 88;
     const rect = targetEl.getBoundingClientRect();
 
-    // Measure live assistant panel / bottom-sheet bounds so card NEVER sits covered underneath
-    const panelEl = document.querySelector('[data-testid="assistant-panel"]') as HTMLElement | null;
+    // Measure live assistant panel / bottom-sheet bounds (pipeline or elevenlabs) so card NEVER sits covered underneath
+    const panelEl = document.querySelector('[data-testid="assistant-panel"], [data-testid="elevenlabs-panel"]') as HTMLElement | null;
     const panelRect = panelEl ? panelEl.getBoundingClientRect() : null;
     const panelCoversHoriz = Boolean(
       panelRect &&
@@ -198,7 +198,7 @@ function StorefrontContent({ slug }: { slug: string }) {
       } else {
         scrollAnimRef.current = null;
         const finalRect = targetEl.getBoundingClientRect();
-        const latestPanel = document.querySelector('[data-testid="assistant-panel"]') as HTMLElement | null;
+        const latestPanel = document.querySelector('[data-testid="assistant-panel"], [data-testid="elevenlabs-panel"]') as HTMLElement | null;
         const lpRect = latestPanel ? latestPanel.getBoundingClientRect() : null;
         const lpCovers = Boolean(lpRect && (isNarrow || (finalRect.right > lpRect.left - 8 && finalRect.left < lpRect.right + 8)));
         console.log("[Scroll][Done]", {
@@ -264,9 +264,6 @@ function StorefrontContent({ slug }: { slug: string }) {
               (action.products[0] as Product | undefined);
             const targetId = targetProduct?.id ?? null;
             setHighlightedProductId(targetId);
-            if (action.open_product === true && targetProduct?.id) {
-              setQuickViewProduct(targetProduct);
-            }
             if (!action.deferScroll) {
               window.requestAnimationFrame(() => {
                 const cardEl = findProductCardElement(targetId || undefined, targetProduct?.name);
@@ -293,19 +290,19 @@ function StorefrontContent({ slug }: { slug: string }) {
           break;
         }
 
-        // Open product detail modal for a specific product.
-        // Verified: product.id must be present before opening.
+        // Open product detail modal ONLY when explicitly initiated by customer click
+        // (kills unprompted AI quick-view modal opens like Silver Ring on welcome/browsing).
         case "open_product": {
           const p = action.product as Product | undefined;
           if (p?.id) {
-            setQuickViewProduct(p);
+            if (action.userInitiated === true) {
+              setQuickViewProduct(p);
+            }
             setHighlightedProductId(p.id);
             if (!action.deferScroll) {
               window.requestAnimationFrame(() => {
-                smoothScrollToElement(
-                  document.querySelector(`[data-product-id="${p.id}"]`),
-                  p.name
-                );
+                const el = findProductCardElement(p.id, p.name);
+                smoothScrollToElement(el || productGridRef.current, p.name, p.id);
               });
             }
           }
@@ -729,6 +726,8 @@ function StorefrontContent({ slug }: { slug: string }) {
                   data-product-name={prod.name}
                   data-product-category={prod.category_name || ""}
                   data-product-stock={String(prod.stock_quantity ?? 0)}
+                  data-product-price={String(Number.isFinite(numericPrice) ? numericPrice : "")}
+                  data-product-image={prod.images?.[0]?.image_url || ""}
                   style={{
                     backgroundColor: "#ffffff",
                     borderRadius: "14px",
