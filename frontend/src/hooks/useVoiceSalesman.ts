@@ -346,18 +346,6 @@ export function useVoiceSalesman(subdomain: string, options?: UseVoiceSalesmanOp
       isSpeakingRef.current = true;
       setIsSpeaking(true);
       setIsListening(false);
-      if (scrollFallbackTimerRef.current) {
-      clearTimeout(scrollFallbackTimerRef.current);
-      scrollFallbackTimerRef.current = null;
-    }
-    pendingScrollTargetRef.current = null;
-    if (typeof window !== "undefined") {
-      try {
-        window.dispatchEvent(new CustomEvent("salesman:cancel_actions"));
-      } catch {}
-    }
-    setIsUserSpeaking(false);
-
       transportRef.current?.speak(urls, text, langRef.current);
     },
     [resolveTtsUrls]
@@ -1039,6 +1027,17 @@ export function useVoiceSalesman(subdomain: string, options?: UseVoiceSalesmanOp
         isSpeakingRef.current = false;
         setIsSpeaking(false);
         setAutoplayBlocked(true);
+        const pendingScroll = pendingScrollTargetRef.current;
+        if (pendingScroll) {
+          pendingScrollTargetRef.current = null;
+          if (scrollFallbackTimerRef.current) {
+            clearTimeout(scrollFallbackTimerRef.current);
+            scrollFallbackTimerRef.current = null;
+          }
+          try {
+            window.dispatchEvent(new CustomEvent("salesman:speak_scroll", { detail: pendingScroll }));
+          } catch {}
+        }
         if (autoListenRef.current && !isMutedRef.current) {
           setTimeout(() => {
             if (!isSpeakingRef.current && autoListenRef.current && !isMutedRef.current) {

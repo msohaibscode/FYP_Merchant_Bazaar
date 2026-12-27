@@ -84,8 +84,37 @@ function StorefrontContent({ slug }: { slug: string }) {
   const productGridRef = useRef<HTMLDivElement | null>(null);
   const scrollAnimRef = useRef<number | null>(null);
 
-  const smoothScrollToElement = useCallback((el: Element | null, productName?: string) => {
-    if (!el || typeof window === "undefined") return;
+  const findProductCardElement = useCallback((productId?: string, productName?: string): HTMLElement | null => {
+    if (typeof document === "undefined") return null;
+    if (productId) {
+      const exact = document.querySelector(`[data-product-id="${productId}"]`) as HTMLElement | null;
+      if (exact) return exact;
+      const allCards = Array.from(document.querySelectorAll<HTMLElement>("[data-product-id]"));
+      const ci = allCards.find((el) => (el.getAttribute("data-product-id") || "").toLowerCase() === productId.toLowerCase());
+      if (ci) return ci;
+    }
+    if (productName) {
+      const targetName = productName.trim().toLowerCase();
+      const allCards = Array.from(document.querySelectorAll<HTMLElement>("[data-product-name]"));
+      const byName = allCards.find((el) => (el.getAttribute("data-product-name") || "").trim().toLowerCase() === targetName);
+      if (byName) return byName;
+    }
+    console.warn("[Scroll][ElementNotFound]", {
+      productId: productId || null,
+      productName: productName || null,
+      gridCardsInDom: document.querySelectorAll("[data-product-id]").length,
+      catalogCount: allProductsRef.current.length,
+    });
+    return null;
+  }, []);
+
+  const smoothScrollToElement = useCallback((el: Element | null, productName?: string, productId?: string) => {
+    if (typeof window === "undefined") return;
+    const targetEl = (el as HTMLElement | null) || findProductCardElement(productId, productName);
+    if (!targetEl) {
+      console.warn("[Scroll][AbortedNoElement]", { productId: productId || null, productName: productName || null });
+      return;
+    }
     const isNarrow = window.innerWidth <= 900;
     // One scroll at a time: always cancel any prior in-flight animation cleanly
     if (scrollAnimRef.current !== null) {
@@ -94,7 +123,7 @@ function StorefrontContent({ slug }: { slug: string }) {
     }
 
     const safeTop = 88;
-    const rect = el.getBoundingClientRect();
+    const rect = targetEl.getBoundingClientRect();
 
     // Measure live assistant panel / bottom-sheet bounds so card NEVER sits covered underneath
     const panelEl = document.querySelector('[data-testid="assistant-panel"]') as HTMLElement | null;
@@ -108,12 +137,27 @@ function StorefrontContent({ slug }: { slug: string }) {
       ? Math.max(isNarrow ? 235 : 220, Math.ceil(window.innerHeight - panelRect.top + 20))
       : (isNarrow ? 90 : 32);
 
+    const startY = window.scrollY;
+    const panelLog = panelRect
+      ? { top: Math.round(panelRect.top), bottom: Math.round(panelRect.bottom), left: Math.round(panelRect.left), right: Math.round(panelRect.right) }
+      : null;
+
     // No scroll if product card is already completely visible and clear of panel
     if (rect.top >= safeTop && rect.bottom <= window.innerHeight - dynamicSafeBottom) {
+      console.log("[Scroll][Done]", {
+        productId: productId || targetEl.getAttribute("data-product-id"),
+        productName: productName || targetEl.getAttribute("data-product-name"),
+        elementFound: true,
+        scrollStart: Math.round(startY),
+        scrollEnd: Math.round(window.scrollY),
+        durationMs: 0,
+        finalCardRect: { top: Math.round(rect.top), bottom: Math.round(rect.bottom), left: Math.round(rect.left), right: Math.round(rect.right) },
+        panelRect: panelLog,
+        fullyVisibleAbovePanel: true,
+      });
       return;
     }
 
-    const startY = window.scrollY;
     const availableH = Math.max(160, window.innerHeight - safeTop - dynamicSafeBottom);
     const desiredTop = safeTop + Math.max(0, (availableH - rect.height) / 2);
     const rawTargetY = startY + rect.top - desiredTop;
@@ -134,7 +178,15 @@ function StorefrontContent({ slug }: { slug: string }) {
     // Synchronized duration 900..1200ms with cubic ease-in-out
     const durationMs = Math.min(1200, Math.max(900, 880 + ((productName || "").length * 14)));
     const startTime = performance.now();
-    console.log("[Scroll][Start]", { productName, startY, targetY, durationMs, panelTop: panelRect?.top ?? null, projectedBottom });
+    console.log("[Scroll][Start]", {
+      productId: productId || targetEl.getAttribute("data-product-id"),
+      productName: productName || targetEl.getAttribute("data-product-name"),
+      elementFound: true,
+      scrollStart: Math.round(startY),
+      scrollTarget: Math.round(targetY),
+      durationMs,
+      panelRect: panelLog,
+    });
 
     const step = (now: number) => {
       const elapsed = now - startTime;
@@ -145,18 +197,25 @@ function StorefrontContent({ slug }: { slug: string }) {
         scrollAnimRef.current = window.requestAnimationFrame(step);
       } else {
         scrollAnimRef.current = null;
-        const finalRect = el.getBoundingClientRect();
+        const finalRect = targetEl.getBoundingClientRect();
+        const latestPanel = document.querySelector('[data-testid="assistant-panel"]') as HTMLElement | null;
+        const lpRect = latestPanel ? latestPanel.getBoundingClientRect() : null;
+        const lpCovers = Boolean(lpRect && (isNarrow || (finalRect.right > lpRect.left - 8 && finalRect.left < lpRect.right + 8)));
         console.log("[Scroll][Done]", {
-          productName,
+          productId: productId || targetEl.getAttribute("data-product-id"),
+          productName: productName || targetEl.getAttribute("data-product-name"),
+          elementFound: true,
+          scrollStart: Math.round(startY),
+          scrollEnd: Math.round(window.scrollY),
           durationMs,
-          finalTop: Math.round(finalRect.top),
-          finalBottom: Math.round(finalRect.bottom),
-          fullyVisibleAbovePanel: !panelRect || !panelCoversHoriz || finalRect.bottom <= panelRect.top - 10,
+          finalCardRect: { top: Math.round(finalRect.top), bottom: Math.round(finalRect.bottom), left: Math.round(finalRect.left), right: Math.round(finalRect.right) },
+          panelRect: lpRect ? { top: Math.round(lpRect.top), bottom: Math.round(lpRect.bottom), left: Math.round(lpRect.left), right: Math.round(lpRect.right) } : null,
+          fullyVisibleAbovePanel: !lpRect || !lpCovers || finalRect.bottom <= lpRect.top - 10,
         });
       }
     };
     scrollAnimRef.current = window.requestAnimationFrame(step);
-  }, []);
+  }, [findProductCardElement]);
 
   useEffect(() => {
     loadStorefront();
@@ -210,10 +269,8 @@ function StorefrontContent({ slug }: { slug: string }) {
             }
             if (!action.deferScroll) {
               window.requestAnimationFrame(() => {
-                const cardEl = targetId
-                  ? document.querySelector(`[data-product-id="${targetId}"]`)
-                  : null;
-                smoothScrollToElement(cardEl || productGridRef.current, targetProduct?.name);
+                const cardEl = findProductCardElement(targetId || undefined, targetProduct?.name);
+                smoothScrollToElement(cardEl || productGridRef.current, targetProduct?.name, targetId || undefined);
               });
             }
           }
@@ -313,10 +370,11 @@ function StorefrontContent({ slug }: { slug: string }) {
             setHighlightedProductId(targetId);
             if (!action.deferScroll) {
               window.requestAnimationFrame(() => {
-                const el = document.querySelector(`[data-product-id="${targetId}"]`);
+                const el = findProductCardElement(targetId, action.product?.name ?? action.products?.[0]?.name);
                 smoothScrollToElement(
                   el || productGridRef.current,
-                  action.product?.name ?? action.products?.[0]?.name
+                  action.product?.name ?? action.products?.[0]?.name,
+                  targetId,
                 );
               });
             }
@@ -359,10 +417,13 @@ function StorefrontContent({ slug }: { slug: string }) {
 
     const handleSpeakScroll = (event: Event) => {
       const detail = (event as CustomEvent).detail as { productId?: string; productName?: string } | undefined;
-      if (!detail?.productId) return;
+      if (!detail?.productId && !detail?.productName) return;
       window.requestAnimationFrame(() => {
-        const el = document.querySelector(`[data-product-id="${detail.productId}"]`);
-        smoothScrollToElement(el || productGridRef.current, detail.productName);
+        const el = findProductCardElement(detail.productId, detail.productName);
+        if (el) {
+          setHighlightedProductId(el.getAttribute("data-product-id") || detail.productId || null);
+        }
+        smoothScrollToElement(el || productGridRef.current, detail.productName, detail.productId);
       });
     };
 
@@ -665,6 +726,7 @@ function StorefrontContent({ slug }: { slug: string }) {
                 <div
                   key={prod.id}
                   data-product-id={prod.id}
+                  data-product-name={prod.name}
                   style={{
                     backgroundColor: "#ffffff",
                     borderRadius: "14px",
