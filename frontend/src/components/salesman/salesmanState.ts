@@ -112,7 +112,10 @@ export function canTransition(from: SalesmanUiState, to: SalesmanUiState): boole
 
 // ── Optional customer-name handling ───────────────────────────────────────────
 const GREETING_PREFIX_RE =
-  /^(?:assalam[- ]?o[- ]?alaikum|wa[- ]?alaikum\s+assalam|walaikum\s+assalam|walekumsalam|salam|hello|hi|hey|ji|haan\s*ji|han\s*ji|السلام\s*علیکم|وعلیکم\s*السلام|سلام|ہیلو|جی)\b[\s,!.\u060C\u06D4]*/i;
+  /^(?:assalam[- ]?o[- ]?alaikum|assalamualaikum|wa[- ]?alaikum\s+assalam|wa[- ]?alaikum\s+salam|walaikum\s+assalam|walaikum\s+salam|walekumsalam|walaikumsalam|salam|hello|hi|hey|ji|haan\s*ji|han\s*ji|السلام\s*علیکم|وعلیکم\s*السلام|سلام|ہیلو|جی)\b[\s,!.\u060C\u06D4]*/i;
+
+const SALAM_GREETING_ONLY_RE =
+  /^(?:(?:assalam[- ]?o[- ]?alaikum|assalamualaikum|wa[- ]?alaikum\s+(?:as)?salam|walaikum\s+(?:as)?salam|walekumsalam|walaikumsalam|salam|hello|hi|hey|ji|haan\s*ji|han\s*ji|shukriya|thanks|theek\s+hoon|main\s+theek\s+hoon|khuda\s+hafiz|allah\s+hafiz|السلام\s*علیکم|وعلیکم\s*السلام|سلام|ہیلو|جی|شکریہ)[\s,!.\u060C\u06D4]*)+$/i;
 
 const NAME_PATTERNS: RegExp[] = [
   /(?:my name is|my name's|call me|i am|i'm|this is|my\s*self)\s+([a-zA-Z][a-zA-Z .'-]{1,60})/i,
@@ -132,7 +135,7 @@ const REFUSAL_PATTERNS: RegExp[] = [
 const NON_NAME_WORDS = new Set([
   "looking", "interested", "shopping", "browsing", "want", "wanting",
   "here", "just", "only", "not", "fine", "okay", "ok", "please", "and", "or", "aur",
-  "hello", "hi", "hey", "salam", "assalam", "alaikum", "wa", "walaikum", "walekumsalam",
+  "hello", "hi", "hey", "salam", "assalam", "assalamualaikum", "alaikum", "wa", "walaikum", "walekumsalam", "walaikumsalam",
   "ji", "haan", "hanji", "nahi",
   "yes", "no", "thanks", "thank", "shukriya", "shirt", "shirts", "suit", "suits",
   "clothes", "price", "rate", "start", "products", "store", "shop", "help",
@@ -174,6 +177,11 @@ function toTitleCaseName(raw: string): string {
     .join(" ");
 }
 
+export function isSalamOrGreetingOnly(input: string): boolean {
+  const txt = (input || "").trim();
+  return Boolean(txt) && SALAM_GREETING_ONLY_RE.test(txt);
+}
+
 /**
  * Extracts an OPTIONAL conversational name from customer speech/text.
  * Never used for authentication, and never used to infer voice or gender.
@@ -184,6 +192,7 @@ export function extractCustomerName(
 ): NameExtraction {
   const text = (input || "").trim();
   if (!text) return { kind: "unclear" };
+  if (isSalamOrGreetingOnly(text)) return { kind: "unclear" };
 
   for (const refusal of REFUSAL_PATTERNS) {
     if (refusal.test(text)) return { kind: "refused" };

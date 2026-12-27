@@ -59,7 +59,7 @@ export default function WelcomeOverlay({
   const greeting =
     replyText && replyText.length > 15
       ? replyText
-      : `Assalam-o-Alaikum! ${storeName} mein khush amdeed. Mera naam ${displaySalesmanName} hai, aur main aaj aap ki shopping mein madad ke liye hazir hoon. Kya aap apna naam bata dein taake hum shuru karein?`;
+      : `Assalam-o-Alaikum! Main ${displaySalesmanName} hoon. Aap ka naam kya hai?`;
 
   const statusText = detectedName
     ? `Khush amdeed, ${detectedName}! Store khol rahe hain...`
@@ -80,7 +80,7 @@ export default function WelcomeOverlay({
       role="dialog"
       aria-label={`${salesmanName} AI Salesman welcome`}
       onClick={() => {
-        if ((autoplayBlocked || !isListening) && !isSpeaking && onUnlockAudio) {
+        if (autoplayBlocked && !isSpeaking && onUnlockAudio) {
           onUnlockAudio();
         }
       }}
