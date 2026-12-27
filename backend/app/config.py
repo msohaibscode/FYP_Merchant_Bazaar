@@ -30,6 +30,8 @@ class Settings(BaseSettings):
     ELEVENLABS_API_KEY: str = ""
     ELEVENLABS_AGENT_ID: str = ""
     ELEVENLABS_TOOL_SECRET: str = ""
+    # JSON map of store_slug -> tool_secret, e.g. '{"sohaibstore":"..."}'
+    ELEVENLABS_STORE_SECRETS: str = ""
 
     # Module 11 — provider resilience budgets
     PROVIDER_TIMEOUT_SECONDS: float = 12.0
