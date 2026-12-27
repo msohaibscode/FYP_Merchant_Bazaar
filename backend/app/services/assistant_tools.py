@@ -728,12 +728,14 @@ def search_products(
             for v in p.variants
         ]
 
+        cat_name = p.category.name if p.category else None
         result.append({
             "id": str(p.id),
             "name": p.name,
             "price": float(p.price),
             "stock_quantity": p.stock_quantity,
-            "category_name": p.category.name if p.category else None,
+            "category_name": cat_name,
+            "category": cat_name,
             "image_url": first_image,
             "description": (p.description or "")[:200],
             "variants": variants_summary,
@@ -1490,12 +1492,14 @@ def show_all_products(store_id: UUID, db: Session, in_stock_only: bool = True) -
         products = db.scalars(stmt).unique().all() if db is not None else []
         results = []
         for p in products:
+            cat_name = p.category.name if getattr(p, "category", None) else None
             results.append({
                 "id": str(p.id),
                 "name": p.name,
                 "price": float(p.price),
                 "stock_quantity": p.stock_quantity,
-                "category": p.category.name if getattr(p, "category", None) else None,
+                "category": cat_name,
+                "category_name": cat_name,
                 "image_url": p.images[0].image_url if getattr(p, "images", None) else None,
             })
         return {"tool": "show_all_products", "products": results, "count": len(results)}
@@ -1884,12 +1888,23 @@ def execute_tool(
 
     try:
         if tool_name == "show_all_products":
-            return show_all_products(store_id=store_id, db=db)
+            import re as _re
+            locked_cat = context.get("category_lock")
+            is_explicit_unlock = bool(_re.search(
+                r"\b(?:saari\s+cheezein|sab\s+cheezein|sab\s+products|saare\s+products|show\s+all|all\s+products|sab\s+dikhao|wapas\s+sab|all\s+categories)\b",
+                user_message,
+                _re.IGNORECASE,
+            ))
+            if locked_cat and not is_explicit_unlock:
+                tool_name = "search_products"
+                tool_args = {"category_name": locked_cat}
+            else:
+                return show_all_products(store_id=store_id, db=db, in_stock_only=True)
 
         if tool_name == "search_products":
             import re as _re
             if _re.search(r"\b(?:saari\s+cheezein|sab\s+cheezein|sab\s+products|saare\s+products|show\s+all|all\s+products|sab\s+dikhao|wapas\s+sab)\b", user_message, _re.IGNORECASE):
-                return show_all_products(store_id=store_id, db=db)
+                return show_all_products(store_id=store_id, db=db, in_stock_only=True)
 
             # Enforce active category lock unless user explicitly asks for another or show-all
             locked_cat = context.get("category_lock")
@@ -1907,13 +1922,29 @@ def execute_tool(
                 occasion=tool_args.get("occasion"),
                 material=tool_args.get("material"),
                 price_flexible=bool(tool_args.get("price_flexible", False)),
+                include_out_of_stock=False,
             )
 
-            # Strict in-memory filter too (protects mocked/custom search functions from leaking stock=0 or other categories)
+            # Normalize category key (search_products emits category_name; custom/show_all may emit category)
+            # and strictly filter in-memory against locked category & stock > 0.
+            def _cat_match(prod: Dict[str, Any], target_cat: str) -> bool:
+                tc = (target_cat or "").strip().lower()
+                if not tc:
+                    return True
+                tc_stem = tc.rstrip("es").rstrip("s") if len(tc) > 3 else tc
+                pc = str(prod.get("category_name") or prod.get("category") or "").strip().lower()
+                pn = str(prod.get("name") or "").strip().lower()
+                return (
+                    pc == tc
+                    or (tc in pc)
+                    or (bool(pc) and pc in tc)
+                    or (len(tc_stem) >= 4 and (tc_stem in pc or tc_stem in pn))
+                )
+
             raw_results = [
                 p for p in (result.get("results") or [])
                 if int(p.get("stock_quantity", 0) or 0) > 0
-                and (not locked_cat or str(p.get("category") or "").strip().lower() == str(locked_cat).strip().lower() or str(locked_cat).strip().lower() in str(p.get("name") or "").lower())
+                and (not locked_cat or _cat_match(p, str(locked_cat)))
             ]
             result["results"] = raw_results
             result["count"] = len(raw_results)

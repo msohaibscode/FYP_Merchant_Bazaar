@@ -87,6 +87,12 @@ function StorefrontContent({ slug }: { slug: string }) {
   const smoothScrollToElement = useCallback((el: Element | null, productName?: string) => {
     if (!el || typeof window === "undefined") return;
     const isNarrow = window.innerWidth <= 900;
+    // One scroll at a time: always cancel any prior in-flight animation cleanly
+    if (scrollAnimRef.current !== null) {
+      window.cancelAnimationFrame(scrollAnimRef.current);
+      scrollAnimRef.current = null;
+    }
+
     const safeTop = 88;
     const rect = el.getBoundingClientRect();
 
@@ -107,12 +113,6 @@ function StorefrontContent({ slug }: { slug: string }) {
       return;
     }
 
-    // One scroll at a time: cancel any in-flight animation
-    if (scrollAnimRef.current !== null) {
-      window.cancelAnimationFrame(scrollAnimRef.current);
-      scrollAnimRef.current = null;
-    }
-
     const startY = window.scrollY;
     const availableH = Math.max(160, window.innerHeight - safeTop - dynamicSafeBottom);
     const desiredTop = safeTop + Math.max(0, (availableH - rect.height) / 2);
@@ -121,8 +121,9 @@ function StorefrontContent({ slug }: { slug: string }) {
     const targetY = Math.max(0, Math.min(maxScrollY, rawTargetY));
     const delta = targetY - startY;
 
-    // If even scrolling to max still leaves card covered by desktop corner panel, temporarily collapse panel to icon
-    if (panelRect && panelCoversHoriz && rect.top + (startY - targetY) + rect.height > panelRect.top - 10) {
+    // If even after scrolling to targetY the panel would cover this card, collapse panel cleanly to corner icon
+    const projectedBottom = rect.bottom - delta;
+    if (panelRect && panelCoversHoriz && projectedBottom > panelRect.top - 10) {
       try {
         window.dispatchEvent(new CustomEvent("salesman:collapse_for_card"));
       } catch {}
@@ -130,9 +131,10 @@ function StorefrontContent({ slug }: { slug: string }) {
 
     if (Math.abs(delta) < 6) return;
 
-    // Synchronized duration 900..1200ms scaling gently with product name length
+    // Synchronized duration 900..1200ms with cubic ease-in-out
     const durationMs = Math.min(1200, Math.max(900, 880 + ((productName || "").length * 14)));
     const startTime = performance.now();
+    console.log("[Scroll][Start]", { productName, startY, targetY, durationMs, panelTop: panelRect?.top ?? null, projectedBottom });
 
     const step = (now: number) => {
       const elapsed = now - startTime;
@@ -143,6 +145,14 @@ function StorefrontContent({ slug }: { slug: string }) {
         scrollAnimRef.current = window.requestAnimationFrame(step);
       } else {
         scrollAnimRef.current = null;
+        const finalRect = el.getBoundingClientRect();
+        console.log("[Scroll][Done]", {
+          productName,
+          durationMs,
+          finalTop: Math.round(finalRect.top),
+          finalBottom: Math.round(finalRect.bottom),
+          fullyVisibleAbovePanel: !panelRect || !panelCoversHoriz || finalRect.bottom <= panelRect.top - 10,
+        });
       }
     };
     scrollAnimRef.current = window.requestAnimationFrame(step);
@@ -180,14 +190,11 @@ function StorefrontContent({ slug }: { slug: string }) {
       // â”€â”€ Action Dispatcher â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
       switch (action.action) {
 
-        // Filter products: ONLY narrow grid when explicit_filter === true;
-        // otherwise keep full catalog visible and highlight + scroll to target card.
+        // Highlight target product while ALWAYS keeping the full storefront grid visible
+        // (never empty the page around a single card).
         case "filter_products": {
           if (Array.isArray(action.products)) {
-            if (action.explicit_filter === true) {
-              setProducts(action.products as Product[]);
-              setSelectedCategory("");
-            } else if (allProductsRef.current.length > 0) {
+            if (allProductsRef.current.length > 0) {
               setProducts(allProductsRef.current);
               setSelectedCategory("");
             } else {

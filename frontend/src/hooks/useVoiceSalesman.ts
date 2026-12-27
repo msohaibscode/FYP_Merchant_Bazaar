@@ -687,7 +687,7 @@ export function useVoiceSalesman(subdomain: string, options?: UseVoiceSalesmanOp
               localStorage.removeItem(`${CART_KEY_PREFIX}_${subdomain}`);
             } catch {}
           }
-          // Fallback scroll if audio is muted or playback is blocked so muted sessions still scroll smoothly
+          // Fallback scroll only when audio is muted/delayed so unmuted sessions synchronize scroll to speech start
           if (isScrollableProduct) {
             if (scrollFallbackTimerRef.current) clearTimeout(scrollFallbackTimerRef.current);
             scrollFallbackTimerRef.current = setTimeout(() => {
@@ -695,10 +695,11 @@ export function useVoiceSalesman(subdomain: string, options?: UseVoiceSalesmanOp
               if (pending) {
                 pendingScrollTargetRef.current = null;
                 try {
+                  window.dispatchEvent(new CustomEvent("salesman:cancel_actions"));
                   window.dispatchEvent(new CustomEvent("salesman:speak_scroll", { detail: pending }));
                 } catch {}
               }
-            }, isMutedRef.current ? 40 : 450);
+            }, isMutedRef.current ? 40 : 2200);
           }
         }
 
@@ -989,6 +990,7 @@ export function useVoiceSalesman(subdomain: string, options?: UseVoiceSalesmanOp
         if (pendingScroll) {
           pendingScrollTargetRef.current = null;
           try {
+            window.dispatchEvent(new CustomEvent("salesman:cancel_actions"));
             window.dispatchEvent(
               new CustomEvent("salesman:speak_scroll", { detail: pendingScroll })
             );

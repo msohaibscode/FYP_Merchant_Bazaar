@@ -112,7 +112,7 @@ export function canTransition(from: SalesmanUiState, to: SalesmanUiState): boole
 
 // ── Optional customer-name handling ───────────────────────────────────────────
 const GREETING_PREFIX_RE =
-  /^(?:assalam[- ]?o[- ]?alaikum|walaikum\s+assalam|salam|hello|hi|hey|ji|haan\s*ji|han\s*ji|السلام\s*علیکم|وعلیکم\s*السلام|سلام|ہیلو|جی)\b[\s,!.\u060C\u06D4]*/i;
+  /^(?:assalam[- ]?o[- ]?alaikum|wa[- ]?alaikum\s+assalam|walaikum\s+assalam|walekumsalam|salam|hello|hi|hey|ji|haan\s*ji|han\s*ji|السلام\s*علیکم|وعلیکم\s*السلام|سلام|ہیلو|جی)\b[\s,!.\u060C\u06D4]*/i;
 
 const NAME_PATTERNS: RegExp[] = [
   /(?:my name is|my name's|call me|i am|i'm|this is|my\s*self)\s+([a-zA-Z][a-zA-Z .'-]{1,60})/i,
@@ -131,14 +131,18 @@ const REFUSAL_PATTERNS: RegExp[] = [
 // Words that indicate the sentence continued into something other than a name.
 const NON_NAME_WORDS = new Set([
   "looking", "interested", "shopping", "browsing", "want", "wanting",
-  "here", "just", "not", "fine", "okay", "ok", "please", "and", "or", "aur",
-  "hello", "hi", "hey", "salam", "assalam", "alaikum", "ji", "haan", "hanji", "nahi",
+  "here", "just", "only", "not", "fine", "okay", "ok", "please", "and", "or", "aur",
+  "hello", "hi", "hey", "salam", "assalam", "alaikum", "wa", "walaikum", "walekumsalam",
+  "ji", "haan", "hanji", "nahi",
   "yes", "no", "thanks", "thank", "shukriya", "shirt", "shirts", "suit", "suits",
   "clothes", "price", "rate", "start", "products", "store", "shop", "help",
   "show", "dikhao", "chahiye", "lena", "buy", "order", "checkout", "cart", "sir",
-  "hai", "hain", "hoon", "hu", "ho", "naam", "nam", "sahab", "saab", "bhai", "bhi",
+  "sirf", "ab", "bhi", "kuch", "kar", "karo", "wala", "wali", "sab", "saari", "cheezein",
+  "watch", "watches", "bag", "bags", "dupatta", "wallet", "headphones", "shoes", "bottle", "sunglasses",
+  "hai", "hain", "hoon", "hu", "ho", "naam", "nam", "sahab", "saab", "bhai",
   "السلام", "علیکم", "سلام", "جی", "ہاں", "نہیں", "ہیلو", "شکریہ", "مدد",
   "شرٹ", "سوٹ", "قیمت", "اسٹور", "شاپنگ", "ہے", "ہیں", "ہوں", "میرا", "نام", "میں",
+  "صرف", "دکھاؤ",
 ]);
 
 export function formatSalesmanName(raw: string | null | undefined, fallback = "AI Salesman"): string {

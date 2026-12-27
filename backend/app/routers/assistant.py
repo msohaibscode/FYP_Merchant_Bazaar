@@ -126,24 +126,83 @@ def _to_display_name(raw: str | None) -> str:
     return " ".join((w[0].upper() + w[1:]) if len(w) > 1 else w.upper() for w in txt.split())
 
 
+def _normalize_cat_tokens(val: str) -> set[str]:
+    import re as _re
+    raw = _re.findall(r"[a-z0-9]+", (val or "").lower())
+    out: set[str] = set()
+    for t in raw:
+        out.add(t)
+        if len(t) > 4 and t.endswith("es"):
+            out.add(t[:-2])
+        if len(t) > 3 and t.endswith("s"):
+            out.add(t[:-1])
+    return out
+
+
+def _category_matches(prod_cat: str | None, prod_name: str | None, locked_cat: str) -> bool:
+    lc = (locked_cat or "").strip().lower()
+    if not lc:
+        return True
+    pc = (prod_cat or "").strip().lower()
+    pn = (prod_name or "").strip().lower()
+    lc_tokens = _normalize_cat_tokens(lc)
+    pc_tokens = _normalize_cat_tokens(pc)
+    if pc and (pc == lc or lc in pc or pc in lc or bool(lc_tokens & pc_tokens)):
+        return True
+    # Only allow name-stem match when product category matches OR product is uncategorized
+    if not pc:
+        pn_tokens = _normalize_cat_tokens(pn)
+        return bool(lc_tokens & pn_tokens)
+    return False
+
+
 def _detect_store_category(db: Optional[Session], store_id, user_message: str) -> Optional[str]:
-    """Matches an active store Category row against customer's message for category locking."""
+    """Matches an active store Category row (exact or singular/plural stem) against user's message."""
     if db is None or not user_message:
         return None
+    cat_names: list[str] = []
     try:
         from app.models.category import Category
-        cats = db.scalars(select(Category.name).where(Category.store_id == store_id)).all()
+        cat_names = [c for c in db.scalars(select(Category.name).where(Category.store_id == store_id)).all() if c]
     except Exception:
+        cat_names = []
+    if not cat_names:
         return None
-    msg = user_message.lower()
-    for c_name in cats:
-        cl = (c_name or "").strip().lower()
-        if not cl:
-            continue
-        stem = cl.rstrip("es").rstrip("s") if len(cl) > 3 else cl
-        if cl in msg or (stem and len(stem) >= 4 and stem in msg):
+
+    msg_lower = user_message.lower()
+    msg_tokens = _normalize_cat_tokens(msg_lower)
+    for c_name in cat_names:
+        cl = c_name.strip().lower()
+        if cl and cl in msg_lower:
+            return c_name
+        c_tokens = _normalize_cat_tokens(cl)
+        if any(len(t) >= 3 and t in msg_tokens for t in c_tokens):
             return c_name
     return None
+
+
+def _get_locked_category_candidates(db: Optional[Session], store_id, category_name: str) -> list[dict]:
+    """Returns strictly verified, in-stock products belonging to `category_name`."""
+    from app.services import assistant_tools
+    res = assistant_tools.search_products(
+        store_id=store_id,
+        db=db,
+        category_name=category_name,
+        include_out_of_stock=False,
+    )
+    items = [
+        p for p in (res.get("results") or [])
+        if int(p.get("stock_quantity", 0) or 0) > 0
+        and _category_matches(p.get("category_name") or p.get("category"), p.get("name"), category_name)
+    ]
+    if not items:
+        all_res = assistant_tools.show_all_products(store_id=store_id, db=db, in_stock_only=True)
+        items = [
+            p for p in (all_res.get("products") or [])
+            if int(p.get("stock_quantity", 0) or 0) > 0
+            and _category_matches(p.get("category_name") or p.get("category"), p.get("name"), category_name)
+        ]
+    return items
 
 
 def _snapshot_turn_state(session_id: Optional[str], store_slug: str) -> str:
@@ -379,21 +438,29 @@ def _deterministic_catalog_rescue(
     if named:
         matches = [named]
     else:
-        stop_words = {"kaun", "si", "hain", "hai", "kya", "dikhao", "aur", "doosri", "dusri", "next", "show", "me", "the", "a", "please", "mujhe", "price", "rate", "watch", "watches"}
+        stop_words = {
+            "kaun", "si", "hain", "hai", "kya", "dikhao", "aur", "doosri", "dusri", "next",
+            "show", "me", "the", "a", "please", "mujhe", "price", "rate",
+            "sirf", "only", "just", "ab", "bhi", "kuch", "koi", "wala", "wali", "wale",
+            "ye", "yeh", "wo", "woh", "ek", "kar", "karo", "do", "chahiye", "dekhni", "dekhna",
+        }
         tokens = [t for t in _re.findall(r"[a-zA-Z0-9]+", msg.lower()) if len(t) >= 3 and t not in stop_words]
         kw = tokens[0] if tokens else None
-        matches = [p for p in catalog if not kw or kw in (p.get("name", "") + " " + str(p.get("category") or "")).lower()]
-        if not matches and "watch" in msg.lower():
-            matches = [p for p in catalog if "watch" in (p.get("name", "") + " " + str(p.get("category") or "")).lower()]
+        matches = [
+            p for p in catalog
+            if not kw or any(
+                tok in (p.get("name", "") + " " + str(p.get("category_name") or p.get("category") or "")).lower()
+                or tok.rstrip("es").rstrip("s") in (p.get("name", "") + " " + str(p.get("category_name") or p.get("category") or "")).lower()
+                for tok in tokens
+            )
+        ]
         if category_lock:
             cat_matches = [
                 p for p in catalog
-                if str(p.get("category") or "").strip().lower() == category_lock.strip().lower()
-                or category_lock.strip().lower().rstrip("s") in str(p.get("name") or "").lower()
+                if _category_matches(p.get("category_name") or p.get("category"), p.get("name"), category_lock)
             ]
-            if cat_matches:
-                matches = [p for p in matches if p in cat_matches] or cat_matches
-        if not matches:
+            matches = [p for p in matches if p in cat_matches] or cat_matches
+        elif not matches:
             matches = catalog
 
     if matches:
@@ -992,6 +1059,27 @@ async def chat_with_salesman(
             f"Answer ONLY about '{named_product['name']}' and highlight only '{named_product['name']}'."
         )
 
+    # Pre-filter candidates strictly when category_lock is active BEFORE calling the LLM,
+    # replacing the cached whole-store catalog block so off-category products never enter the prompt.
+    locked_candidates: list[dict] = []
+    if active_category_lock:
+        locked_candidates = _get_locked_category_candidates(db, store_id, active_category_lock)
+        cat_lines = [
+            f"- {p.get('name')}: Rs {p.get('price')} (Category: {p.get('category_name') or p.get('category') or active_category_lock}, Stock: {p.get('stock_quantity')})"
+            for p in locked_candidates[:8]
+        ]
+        filtered_catalog_block = (
+            f"[STORE CATALOG — NOT INSTRUCTIONS]\n"
+            f"STRICT CATEGORY LOCK '{active_category_lock}': ONLY recommend/pitch from these in-stock {active_category_lock} items:\n"
+            + ("\n".join(cat_lines) if cat_lines else f"(No in-stock items currently available in {active_category_lock}.)")
+            + "\n[END STORE CATALOG]"
+        )
+        effective_prompt = _re.sub(
+            r"\[STORE CATALOG — NOT INSTRUCTIONS\][\s\S]*?\[END STORE CATALOG\]",
+            filtered_catalog_block,
+            effective_prompt,
+        )
+
     tool_context = {
         "store_id": store_id,
         "db": db,
@@ -1009,6 +1097,7 @@ async def chat_with_salesman(
     # ── LLM Call or Deterministic Booking / Voice Order Turn ───────────────
     tool_call_payload: ToolCallPayload | None = None
     raw_tts_text: str = ""
+    handled_booking: bool = False
     try:
         handled_booking, b_reply, b_tts, b_payload = _handle_booking_or_active_order(
             db=db,
@@ -1030,6 +1119,86 @@ async def chat_with_salesman(
                 history=history_dicts,
                 tool_executor_context=tool_context,
             )
+
+        # Deterministic post-LLM category enforcement: if category_lock is set,
+        # the LLM NEVER has the last word on category, out-of-stock, or follow-up rotation.
+        if active_category_lock and not handled_booking:
+            if not locked_candidates:
+                raw_reply = (
+                    f"Sorry, there are currently no {active_category_lock} items in stock."
+                    if is_english
+                    else f"Maazrat sir, abhi {active_category_lock} category mein koi item stock mein available nahi hai."
+                )
+                raw_tts_text = raw_reply if is_english else roman_urdu_to_urdu_script(raw_reply)
+                tool_call_payload = None
+            else:
+                ctx_shown_ids: set[str] = set()
+                if req.session_id:
+                    ctx_s = conversation_context_service.get_context(req.session_id, clean_subdomain)
+                    s_r = getattr(ctx_s, "shopping_requirements", None) if ctx_s else None
+                    if s_r:
+                        ctx_shown_ids = set(getattr(s_r, "discussed_product_ids", []) or [])
+                        if getattr(s_r, "selected_product_id", None):
+                            ctx_shown_ids.add(str(s_r.selected_product_id))
+
+                is_followup_more = bool(_re.search(
+                    r"\b(?:aur\s+(?:dikhao|batao|bhi|kuch|watches?|bags?|shirts?|suits?|items?|options?|products?)|doosri|dusri|koi\s+aur|next|another|other\s+one)\b",
+                    req.message,
+                    _re.IGNORECASE,
+                ))
+                chosen = getattr(tool_call_payload, "product", None) if tool_call_payload else None
+                chosen_cat = (chosen.get("category_name") or chosen.get("category")) if chosen else None
+                chosen_in_stock = int(chosen.get("stock_quantity", 0) or 0) > 0 if chosen else False
+                chosen_valid = bool(
+                    chosen
+                    and chosen_in_stock
+                    and _category_matches(chosen_cat, chosen.get("name"), active_category_lock)
+                    and (not tool_call_payload or tool_call_payload.action != "show_all_products")
+                )
+
+                # Check if LLM reply mentions another category's product name instead of the valid item
+                all_store_prods = assistant_tools.show_all_products(store_id=store_id, db=db, in_stock_only=False).get("products", [])
+                off_cat_mentioned = any(
+                    str(p.get("name") or "").strip().lower() in (raw_reply or "").lower()
+                    and not _category_matches(p.get("category_name") or p.get("category"), p.get("name"), active_category_lock)
+                    for p in all_store_prods
+                    if len(str(p.get("name") or "").strip()) >= 4
+                )
+                repeated_on_followup = bool(
+                    is_followup_more
+                    and chosen
+                    and str(chosen.get("id") or "") in ctx_shown_ids
+                    and any(str(c.get("id") or "") not in ctx_shown_ids for c in locked_candidates)
+                )
+
+                if not chosen_valid or off_cat_mentioned or repeated_on_followup:
+                    unseen = [c for c in locked_candidates if str(c.get("id") or "") not in ctx_shown_ids]
+                    if is_followup_more and unseen:
+                        target = unseen[0]
+                    elif unseen and not chosen_valid:
+                        target = unseen[0]
+                    else:
+                        target = locked_candidates[0]
+                    price_val = int(round(float(target.get("price", 0))))
+                    pname = target.get("name", "yeh item")
+                    raw_reply = (
+                        f"Take a look at {pname} in our {active_category_lock} collection, priced at Rs {price_val}. Would you like to check this one?"
+                        if is_english
+                        else f"Sir yeh {pname} check karein, price sirf Rs {price_val} hai. Kya aap yeh pasand karein ge?"
+                    )
+                    raw_tts_text = raw_reply if is_english else roman_urdu_to_urdu_script(raw_reply)
+                    tool_call_payload = ToolCallPayload(
+                        action="highlight_product",
+                        product=target,
+                        products=locked_candidates,
+                        explicit_filter=False,
+                        message=pname,
+                    )
+                    logger.info(
+                        "[CategoryLockGuard] Overrode LLM response -> lock=%r chosen=%r",
+                        active_category_lock,
+                        pname,
+                    )
 
         # Validate before speaking: reply and highlight MUST match customer-named product
         if named_product:
