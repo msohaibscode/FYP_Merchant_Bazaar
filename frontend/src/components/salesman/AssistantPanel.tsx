@@ -37,6 +37,7 @@ export default function AssistantPanel({
   onManualMode,
   onResume,
   onPanelReopen,
+  onPanelCollapse,
 }: {
   storeName: string;
   salesmanName: string;
@@ -65,6 +66,7 @@ export default function AssistantPanel({
   onTogglePause: () => void;
   onResume?: () => void;
   onPanelReopen?: () => void;
+  onPanelCollapse?: () => void;
   onDisableAgent: () => void;
   onManualMode: () => void;
   onLanguageSwitch: () => void;
@@ -199,11 +201,12 @@ export default function AssistantPanel({
         zIndex: 9998,
       };
 
-  const displayText = partialTranscript
-    ? `Listening: "${partialTranscript}"`
-    : replyText && !replyText.toLowerCase().includes("unavailable") && replyText.length > 5
-    ? replyText
-    : `Assalam-o-Alaikum! Main ${displaySalesmanName} hoon, ${storeName} ka AI Salesman. Aap ko kya chahiye?`;
+  const displayText =
+    isListening && !isStopped && !isPaused && partialTranscript
+      ? `Listening: "${partialTranscript}"`
+      : replyText && !replyText.toLowerCase().includes("unavailable") && replyText.length > 5
+      ? replyText
+      : `Assalam-o-Alaikum! Main ${displaySalesmanName} hoon, ${storeName} ka AI Salesman. Aap ko kya chahiye?`;
 
   return (
     <aside
@@ -219,6 +222,7 @@ export default function AssistantPanel({
         touchStartYRef.current = null;
         if (isNarrow && startY !== null && endY !== null && endY - startY > 45) {
           hasUserToggledRef.current = true;
+          onPanelCollapse?.();
           setCollapsed(true);
         }
       }}
@@ -264,6 +268,7 @@ export default function AssistantPanel({
           type="button"
           onClick={() => {
             hasUserToggledRef.current = true;
+            onPanelCollapse?.();
             setCollapsed(true);
           }}
           aria-label="Collapse"

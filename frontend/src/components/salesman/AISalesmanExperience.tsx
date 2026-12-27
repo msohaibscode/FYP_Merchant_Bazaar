@@ -139,7 +139,7 @@ export default function AISalesmanExperience({
       muted: voice.isMuted,
       isSpeaking: voice.isSpeaking,
       isTranscribing: voice.isTranscribing,
-      isUserSpeaking: voice.isUserSpeaking,
+      isUserSpeaking: voice.isListening && voice.isUserSpeaking,
       isListening: voice.isListening,
       micPermissionDenied,
     }),
@@ -422,8 +422,9 @@ export default function AISalesmanExperience({
       onStopSpeaking={voice.stopSpeaking}
       onTogglePause={togglePause}
       onResume={() => voice.resumeFromStop()}
+      onPanelCollapse={() => voice.clearTranscriptState()}
       onPanelReopen={() => {
-        if (!voice.isListening && !voice.isSpeaking && !voice.isStopped) {
+        if (!voice.isListening && !voice.isSpeaking && !voice.isStopped && !voice.micManuallyOff) {
           console.log("[Voice][PanelReopen] Restarting mic after panel reopen");
           voice.startMic();
         }

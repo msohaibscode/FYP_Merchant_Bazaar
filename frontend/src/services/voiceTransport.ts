@@ -74,6 +74,7 @@ export class BrowserVoiceTransport implements VoiceTransport {
   // Adaptive ambient noise floor (ignores steady fan/room hum)
   private ambientNoiseFloor = 0.012;
   private bargeInStreak = 0;
+  private restartTimer: any = null;
 
   constructor(callbacks: VoiceTransportCallbacks) {
     this.callbacks = callbacks;
@@ -195,7 +196,7 @@ export class BrowserVoiceTransport implements VoiceTransport {
         this.callbacks.onListeningChange(false);
         this.callbacks.onUserSpeechEnergy(false);
         if (this.autoListen && !this.isSpeaking && !this.intentionalAbort) {
-          setTimeout(() => {
+          this.restartTimer = setTimeout(() => {
             if (this.autoListen && !this.isSpeaking && !this.intentionalAbort) {
               try {
                 recognition.start();
@@ -206,7 +207,7 @@ export class BrowserVoiceTransport implements VoiceTransport {
       };
 
       recognition.onsoundstart = () => {
-        if (!this.isSpeaking) {
+        if (this.autoListen && !this.intentionalAbort && !this.isSpeaking) {
           this.callbacks.onUserSpeechEnergy(true);
         }
       };
@@ -220,6 +221,7 @@ export class BrowserVoiceTransport implements VoiceTransport {
       };
 
       recognition.onresult = (e: any) => {
+        if (!this.autoListen || this.intentionalAbort) return;
         const last = e.results.length - 1;
         const result = e.results[last];
         const transcript = result?.[0]?.transcript?.trim();
@@ -236,12 +238,16 @@ export class BrowserVoiceTransport implements VoiceTransport {
       this.recognition.lang = this.currentLang;
     }
 
+    if (this.restartTimer) {
+      clearTimeout(this.restartTimer);
+      this.restartTimer = null;
+    }
     try {
       this.intentionalAbort = false;
       this.recognition.start();
       return true;
     } catch {
-      setTimeout(() => {
+      this.restartTimer = setTimeout(() => {
         if (this.autoListen && !this.isSpeaking) {
           try {
             this.intentionalAbort = false;
@@ -255,11 +261,34 @@ export class BrowserVoiceTransport implements VoiceTransport {
 
   public stopListening(): void {
     this.autoListen = false;
+    this.intentionalAbort = true;
+    if (this.restartTimer) {
+      clearTimeout(this.restartTimer);
+      this.restartTimer = null;
+    }
     if (this.recognition) {
       try {
-        this.intentionalAbort = true;
+        this.recognition.stop();
+      } catch {}
+      try {
         this.recognition.abort();
       } catch {}
+    }
+    if (this.energyTimer) {
+      clearInterval(this.energyTimer);
+      this.energyTimer = null;
+    }
+    if (this.audioStream) {
+      try {
+        this.audioStream.getTracks().forEach((t) => t.stop());
+      } catch {}
+      this.audioStream = null;
+    }
+    if (this.audioCtx) {
+      try {
+        void this.audioCtx.close();
+      } catch {}
+      this.audioCtx = null;
     }
     this.isListening = false;
     this.callbacks.onListeningChange(false);

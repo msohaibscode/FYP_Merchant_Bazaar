@@ -151,6 +151,16 @@ export function useVoiceSalesman(subdomain: string, options?: UseVoiceSalesmanOp
   const holdingTimerRef = useRef<any>(null);
   const holdingSpokenForEpochRef = useRef<number>(-1);
   const pendingScrollTargetRef = useRef<{ productId: string; productName: string } | null>(null);
+  const micOffByUserRef = useRef<boolean>(false);
+  const clearTranscriptState = useCallback(() => {
+    if (speechDebounceRef.current) {
+      clearTimeout(speechDebounceRef.current);
+      speechDebounceRef.current = null;
+    }
+    lastPartialTranscriptRef.current = "";
+    setPartialTranscript("");
+    setIsUserSpeaking(false);
+  }, []);
   const scrollFallbackTimerRef = useRef<any>(null);
   const lastProductContextRef = useRef<{ name: string; price?: number; category?: string } | null>(null);
 
@@ -838,17 +848,25 @@ export function useVoiceSalesman(subdomain: string, options?: UseVoiceSalesmanOp
       return;
     }
 
-    // 2. If currently paused in Semantic Stop Mode -> remain completely silent until woken by name/cue
+    // 2. If currently paused in Semantic Stop Mode -> remain completely silent & frozen until woken by name/cue
     if (isStoppedRef.current) {
-      if (isWakeOrResumeCommand(transcript, salesmanNameRef.current)) {
-        if (isFinal) {
-          resumeFromStop(transcript);
-        }
-      } else {
-        if (isFinal) {
-          console.log("[Voice][SemanticStop] Staying silent (paused), ignoring:", transcript);
-        }
+      if (speechDebounceRef.current) {
+        clearTimeout(speechDebounceRef.current);
+        speechDebounceRef.current = null;
       }
+      setIsUserSpeaking(false);
+      setPartialTranscript("");
+      if (isWakeOrResumeCommand(transcript, salesmanNameRef.current)) {
+        console.log("[Voice][WakeByName] Woken from stop mode:", { transcript, isFinal, salesman: salesmanNameRef.current });
+        resumeFromStop(isFinal ? transcript : undefined);
+      } else if (isFinal) {
+        console.log("[Voice][SemanticStop] Staying silent (paused), ignoring:", transcript);
+      }
+      return;
+    }
+
+    // Never process STT audio if user turned the microphone Off outside Welcome stage
+    if (!autoListenRef.current && !isWelcomeStageRef.current) {
       return;
     }
 
@@ -996,6 +1014,7 @@ export function useVoiceSalesman(subdomain: string, options?: UseVoiceSalesmanOp
 
   const startMic = useCallback((): boolean => {
     console.log("[Voice][MicStart] Activating mic", { lang: langRef.current, stopped: isStoppedRef.current });
+    micOffByUserRef.current = false;
     autoListenRef.current = true;
     isWaitingRef.current = false;
     setIsWaiting(false);
@@ -1319,21 +1338,23 @@ export function useVoiceSalesman(subdomain: string, options?: UseVoiceSalesmanOp
   }, [subdomain]);
 
   const toggleMic = () => {
-    if (isListening) {
+    if (isListening || autoListenRef.current) {
+      console.log("[Voice][MicOff] Stopping SpeechRecognition and clearing partial state");
+      micOffByUserRef.current = true;
       autoListenRef.current = false;
       transportRef.current?.stopListening();
       setIsListening(false);
+      clearTranscriptState();
       if (scrollFallbackTimerRef.current) {
-      clearTimeout(scrollFallbackTimerRef.current);
-      scrollFallbackTimerRef.current = null;
-    }
-    pendingScrollTargetRef.current = null;
-    if (typeof window !== "undefined") {
-      try {
-        window.dispatchEvent(new CustomEvent("salesman:cancel_actions"));
-      } catch {}
-    }
-    setIsUserSpeaking(false);
+        clearTimeout(scrollFallbackTimerRef.current);
+        scrollFallbackTimerRef.current = null;
+      }
+      pendingScrollTargetRef.current = null;
+      if (typeof window !== "undefined") {
+        try {
+          window.dispatchEvent(new CustomEvent("salesman:cancel_actions"));
+        } catch {}
+      }
     } else {
       startMic();
     }
@@ -1411,6 +1432,8 @@ export function useVoiceSalesman(subdomain: string, options?: UseVoiceSalesmanOp
     sendTextMessage,
     triggerManualWelcome,
     unlockAudioAndListen,
+    micManuallyOff: micOffByUserRef.current,
+    clearTranscriptState,
     markWelcomeDismissed,
   };
 }

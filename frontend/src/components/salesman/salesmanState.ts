@@ -347,6 +347,17 @@ export function isWakeOrResumeCommand(text: string, salesmanName: string): boole
     if (new RegExp(`\\b${escaped}\\b`, "i").test(clean)) {
       return true;
     }
+    const lowerName = name.toLowerCase();
+    // Phonetic English & Urdu-script STT variants for common salesman names (e.g. "Ahamd" / "Ahmad" / "احمد")
+    if (/^ah[au]?m[ae]?d$/.test(lowerName)) {
+      if (/\bah[au]?m[ae]?d\b/i.test(clean) || /(?:احمد|أحمد|اہمد|امحد)/.test(clean)) {
+        return true;
+      }
+    }
+    // Generic Urdu-script fallback substring check (word boundaries don't match Arabic script)
+    if (clean.includes(name)) {
+      return true;
+    }
   }
   return RESUME_CUES_RE.test(clean);
 }
