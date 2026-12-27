@@ -237,6 +237,9 @@ def _log_turn_trace(
         p = tool_payload.product
         p_cat = p.get("category") or p.get("category_name")
         chosen = f"{p.get('name')} ({p_cat or 'uncat'})"
+    elif tool_payload and getattr(tool_payload, "cart_item", None):
+        ci = tool_payload.cart_item
+        chosen = f"{ci.get('product_name')} (cart)"
     action_dispatched = tool_payload.action if tool_payload else None
     logger.info(
         "[AssistantTurn] store=%s session=%s transcript=%s intent=%s category=%s product_chosen=%s action_dispatched=%s state_before=%s state_after=%s",
@@ -254,13 +257,53 @@ def _log_turn_trace(
 
 def _is_booking_intent(user_message: str) -> bool:
     import re as _re
+    msg = (user_message or "").strip()
+    if not msg:
+        return False
+    # Do not trigger on order-status queries or cancellations
+    if _re.search(r"\b(?:status|track|cancel|rehne\s*do|kaise\s+order)\b", msg, _re.IGNORECASE):
+        return False
+    if _re.search(r"(?:بک\s*کر\s*دو|آرڈر\s*کر\s*دو|یہ\s*والا\s*لے\s*لوں|کارٹ\s*میں\s*ڈال)", msg):
+        return True
     return bool(_re.search(
-        r"\b(?:book\s+(?:this|it|kar\s*do|karo|karna|the\s+product)?|ye\s+book\s+kar\s*do|yeh\s+book\s+kar\s*do|"
-        r"book\s+this\s+product|ye\s+wala\s+le\s*loon|yeh\s+wala\s+le\s*loon|ye\s+le\s*loon\s*ga|"
-        r"order\s+kar\s*do|yeh\s+order\s+kar\s*do|cart\s+mein\s+daal\s*do|add\s+to\s+cart|book\s+kar\s*do)\b",
-        (user_message or "").strip(),
+        r"\b(?:book\s+(?:this|it|kar\s*do|kar\s*dein|karo|karna|the\s+product)?|"
+        r"(?:ye|yeh|isse|isay|isko)\s+(?:wala\s+)?(?:book|order|pack)\s*(?:kar\s*do|kar\s*dein|karo|karna)|"
+        r"book\s+this\s+product|(?:ye|yeh)\s+(?:wala\s+)?le\s*loon(?:\s*ga|\s*gi)?|"
+        r"order\s+(?:kar\s*do|kar\s*dein|karna\s+hai|place\s+kar)|"
+        r"cart\s+mein\s+(?:daal|dal|add)\s*(?:do|dein)|add\s+(?:this|it\s+)?to\s+cart)\b",
+        msg,
         _re.IGNORECASE,
     ))
+
+
+def _resolve_booking_target_id(
+    db: Optional[Session],
+    store_id,
+    store_slug: str,
+    session_id: Optional[str],
+    named_product: Optional[dict],
+    selected_product_id: Optional[str],
+) -> Optional[str]:
+    from app.services import assistant_tools
+    if named_product and named_product.get("id"):
+        return str(named_product["id"])
+    if selected_product_id:
+        return str(selected_product_id)
+    if session_id:
+        ctx = conversation_context_service.get_context(session_id, store_slug)
+        s_req = getattr(ctx, "shopping_requirements", None) if ctx else None
+        if s_req:
+            shown = list(getattr(s_req, "discussed_product_ids", []) or [])
+            if shown:
+                return str(shown[-1])
+        # Fallback: check last assistant reply for product name
+        hist = conversation_context_service.get_llm_history(session_id, max_turns=2, store_slug=store_slug)
+        for msg in reversed(hist):
+            if msg.get("role") == "assistant" and msg.get("content"):
+                inferred = assistant_tools.resolve_named_product_in_message(db, store_id, msg["content"])
+                if inferred and inferred.get("id"):
+                    return str(inferred["id"])
+    return None
 
 
 def _handle_booking_or_active_order(
@@ -275,7 +318,7 @@ def _handle_booking_or_active_order(
     correlation_id: str,
 ) -> tuple[bool, str, str, ToolCallPayload | None]:
     """
-    Handles direct booking ('ye book kar do', 'order kar do') and step-by-step
+    Handles direct booking ('book kar do', 'order kar do', 'ye wala le loon ga') and step-by-step
     voice order fields (name -> mobile -> address -> summary -> confirm) deterministically.
     """
     import re as _re
@@ -283,9 +326,13 @@ def _handle_booking_or_active_order(
     is_english = bool(language and "en" in language.lower())
 
     if _is_booking_intent(user_message):
-        target_id = (
-            str(named_product["id"]) if named_product
-            else (str(selected_product_id) if selected_product_id else None)
+        target_id = _resolve_booking_target_id(
+            db=db,
+            store_id=store_id,
+            store_slug=store_slug,
+            session_id=session_id,
+            named_product=named_product,
+            selected_product_id=selected_product_id,
         )
         book_res = assistant_tools.book_current_product(
             store_id=store_id,
