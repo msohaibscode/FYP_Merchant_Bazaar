@@ -20,6 +20,7 @@ class StoreKnowledge(Base):
     raw_content = Column(Text, nullable=True)
     salesman_name = Column(String(100), nullable=True)
     salesman_gender = Column(String(20), default="male", nullable=True)
+    voice_mode = Column(String(20), default="pipeline", server_default="pipeline", nullable=False)
     max_discount_percent = Column(Integer, default=0, server_default="0", nullable=False)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)

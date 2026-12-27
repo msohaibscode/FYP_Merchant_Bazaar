@@ -6,6 +6,7 @@ import api from "@/lib/api";
 export default function StoreKnowledgePage() {
   const [salesmanName, setSalesmanName] = useState("");
   const [salesmanGender, setSalesmanGender] = useState<"male" | "female">("male");
+  const [voiceMode, setVoiceMode] = useState<"pipeline" | "elevenlabs">("pipeline");
   const [maxDiscountPercent, setMaxDiscountPercent] = useState<number>(0);
   const [description, setDescription] = useState("");
   const [pitch, setPitch] = useState("");
@@ -28,6 +29,7 @@ export default function StoreKnowledgePage() {
       if (res.data) {
         setSalesmanName(res.data.salesman_name || "");
         setSalesmanGender(res.data.salesman_gender || "male");
+        setVoiceMode(res.data.voice_mode === "elevenlabs" ? "elevenlabs" : "pipeline");
         setMaxDiscountPercent(Number(res.data.max_discount_percent ?? 0));
         setDescription(res.data.business_description || "");
         setPitch(res.data.sales_pitch || "");
@@ -82,6 +84,7 @@ export default function StoreKnowledgePage() {
       await api.post("/assistant/knowledge", {
         salesman_name: salesmanName.trim(),
         salesman_gender: salesmanGender,
+        voice_mode: voiceMode,
         max_discount_percent: Math.max(0, Math.min(100, Number(maxDiscountPercent) || 0)),
         business_description: description.trim(),
         sales_pitch: pitch.trim(),
@@ -201,6 +204,37 @@ export default function StoreKnowledgePage() {
             />
             <div style={{ fontSize: "0.74rem", color: "#6b7280", marginTop: "0.25rem" }}>
               0% means no discount allowed. AI Salesman may offer up to this limit only to close a sale.
+            </div>
+          </div>
+
+          <div style={{ marginTop: "1rem" }}>
+            <label
+              htmlFor="mb-voice-mode"
+              style={{ display: "block", fontSize: "0.825rem", fontWeight: 600, color: "#111827", marginBottom: "0.35rem" }}
+            >
+              Voice Engine Mode
+            </label>
+            <select
+              id="mb-voice-mode"
+              value={voiceMode}
+              onChange={(e) => setVoiceMode(e.target.value === "elevenlabs" ? "elevenlabs" : "pipeline")}
+              style={{
+                width: "100%",
+                padding: "0.7rem 0.85rem",
+                borderRadius: "8px",
+                border: "1px solid #d1d5db",
+                fontSize: "0.9rem",
+                fontWeight: 500,
+                color: "#111827",
+                boxSizing: "border-box",
+                backgroundColor: "#ffffff",
+              }}
+            >
+              <option value="pipeline">Free Pipeline (Groq + Edge-TTS)</option>
+              <option value="elevenlabs">ElevenLabs Realtime (Paid Store Mode)</option>
+            </select>
+            <div style={{ fontSize: "0.74rem", color: "#6b7280", marginTop: "0.25rem" }}>
+              Keep Free Pipeline for normal testing; switch to ElevenLabs only when ready to run paid realtime calls.
             </div>
           </div>
         </div>

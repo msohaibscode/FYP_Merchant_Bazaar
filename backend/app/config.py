@@ -23,10 +23,13 @@ class Settings(BaseSettings):
     CLOUDINARY_API_KEY: str
     CLOUDINARY_API_SECRET: str
 
-    # AI Salesman Engine (Groq)
+    # AI Salesman Engine (Groq & optional ElevenLabs Realtime)
     GROQ_API_KEY: str = ""
     GROQ_PRIMARY_MODEL: str = "qwen/qwen3.8-27b"
     GROQ_FALLBACK_MODEL: str = "openai/gpt-oss-20b"
+    ELEVENLABS_API_KEY: str = ""
+    ELEVENLABS_AGENT_ID: str = ""
+    ELEVENLABS_TOOL_SECRET: str = ""
 
     # Module 11 — provider resilience budgets
     PROVIDER_TIMEOUT_SECONDS: float = 12.0

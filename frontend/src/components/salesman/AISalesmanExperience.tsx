@@ -7,6 +7,7 @@ import { useReducedMotion } from "@/hooks/useReducedMotion";
 import { assistantWebSocket } from "@/services/assistantWebSocket";
 import WelcomeOverlay from "./WelcomeOverlay";
 import AssistantPanel from "./AssistantPanel";
+import ElevenLabsRealtimeExperience from "./ElevenLabsRealtimeExperience";
 import { useSalesmanActions } from "./useSalesmanActions";
 import {
   agentDisabledKey,
@@ -41,6 +42,66 @@ import {
 type Stage = "WELCOME" | "TRANSITIONING" | "SHOPPING";
 
 export default function AISalesmanExperience({
+  subdomain,
+  storeName,
+  primaryColor = "#1a5c38",
+}: {
+  subdomain: string;
+  storeName: string;
+  primaryColor?: string;
+}) {
+  const [voiceMode, setVoiceMode] = useState<"loading" | "pipeline" | "elevenlabs">("loading");
+  const [salesmanName, setSalesmanName] = useState<string>("Ahamd");
+  const [customerName, setCustomerName] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!subdomain) return;
+    let active = true;
+    try {
+      setCustomerName(localStorage.getItem(customerNameKey(subdomain)));
+    } catch {}
+    api
+      .get(`/assistant/elevenlabs/config/${subdomain}`)
+      .then((res) => {
+        if (!active) return;
+        const mode = res.data?.voice_mode === "elevenlabs" ? "elevenlabs" : "pipeline";
+        if (res.data?.salesman_name) setSalesmanName(String(res.data.salesman_name));
+        setVoiceMode(mode);
+      })
+      .catch(() => {
+        if (active) setVoiceMode("pipeline");
+      });
+    return () => {
+      active = false;
+    };
+  }, [subdomain]);
+
+  if (voiceMode === "loading") {
+    return null;
+  }
+
+  if (voiceMode === "elevenlabs") {
+    return (
+      <ElevenLabsRealtimeExperience
+        subdomain={subdomain}
+        storeName={storeName}
+        salesmanName={salesmanName}
+        primaryColor={primaryColor}
+        customerName={customerName}
+      />
+    );
+  }
+
+  return (
+    <PipelineSalesmanExperience
+      subdomain={subdomain}
+      storeName={storeName}
+      primaryColor={primaryColor}
+    />
+  );
+}
+
+function PipelineSalesmanExperience({
   subdomain,
   storeName,
   primaryColor = "#1a5c38",

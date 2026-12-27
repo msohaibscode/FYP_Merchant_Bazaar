@@ -37,7 +37,7 @@ def health_check():
         "status": "ok",
         "app": settings.APP_NAME,
         "providers": provider_resilience.registry.snapshot(),
-        "ai_usage_platform": usage_monitor.snapshot(usage_monitor.PLATFORM_TENANT),
+        "ai_usage_platform": usage_monitor.usage_monitor.snapshot(usage_monitor.PLATFORM_TENANT),
     }
 
 
@@ -75,7 +75,7 @@ def readiness_check():
 
 
 # Routers
-from app.routers import auth, stores, categories, products, public, orders, admin, upload, assistant, assistant_ws
+from app.routers import auth, stores, categories, products, public, orders, admin, upload, assistant, assistant_ws, elevenlabs
 app.include_router(auth.router, prefix="/api/auth", tags=["Auth"])
 app.include_router(stores.router, prefix="/api/stores", tags=["Stores"])
 app.include_router(categories.router, prefix="/api/categories", tags=["Categories"])
@@ -85,4 +85,5 @@ app.include_router(orders.router, prefix="/api/orders", tags=["Orders"])
 app.include_router(admin.router, prefix="/api/admin", tags=["Super Admin"])
 app.include_router(upload.router, prefix="/api/upload", tags=["Upload"])
 app.include_router(assistant.router, prefix="/api/assistant", tags=["AI Salesman"])
+app.include_router(elevenlabs.router, prefix="/api/assistant/elevenlabs", tags=["ElevenLabs Tools"])
 app.include_router(assistant_ws.router, prefix="/ws", tags=["AI Voice Gateway"])

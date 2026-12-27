@@ -7,6 +7,7 @@ from datetime import datetime
 class StoreKnowledgeUpdate(BaseModel):
     salesman_name: Optional[str] = Field(None, max_length=100)
     salesman_gender: Optional[str] = Field("male", max_length=20)
+    voice_mode: Optional[Literal["pipeline", "elevenlabs"]] = Field("pipeline")
     max_discount_percent: Optional[int] = Field(None, ge=0, le=100)
     business_description: Optional[str] = Field(None, max_length=5000)
     return_policy: Optional[str] = Field(None, max_length=3000)
@@ -19,6 +20,7 @@ class StoreKnowledgeResponse(BaseModel):
     store_id: UUID
     salesman_name: Optional[str] = None
     salesman_gender: Optional[str] = "male"
+    voice_mode: str = "pipeline"
     max_discount_percent: int = 0
     business_description: Optional[str] = None
     return_policy: Optional[str] = None

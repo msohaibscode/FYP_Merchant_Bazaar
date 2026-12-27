@@ -727,6 +727,8 @@ function StorefrontContent({ slug }: { slug: string }) {
                   key={prod.id}
                   data-product-id={prod.id}
                   data-product-name={prod.name}
+                  data-product-category={prod.category_name || ""}
+                  data-product-stock={String(prod.stock_quantity ?? 0)}
                   style={{
                     backgroundColor: "#ffffff",
                     borderRadius: "14px",

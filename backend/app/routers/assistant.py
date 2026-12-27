@@ -832,6 +832,7 @@ async def get_welcome_greeting(
         "store_name": store_name,
         "salesman_name": salesman_name,
         "salesman_gender": salesman_gender,
+        "voice_mode": (getattr(knowledge, "voice_mode", None) or "pipeline") if knowledge else "pipeline",
         "audio_url": audio_url_value,
     }
 
