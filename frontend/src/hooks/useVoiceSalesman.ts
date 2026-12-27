@@ -94,7 +94,7 @@ export function useVoiceSalesman(subdomain: string, options?: UseVoiceSalesmanOp
   const [sttError, setSttError] = useState("");
 
   const [salesmanReply, setSalesmanReply] = useState(
-    "Assalam-o-Alaikum! Hamare store mein aap ka khush amdeed hai. Main aap ki kya madad kar sakta hoon?"
+    "Assalam-o-Alaikum! Main aap ka salesman hoon. Aap ka naam kya hai?"
   );
   const [lang, setLang] = useState<"ur-PK" | "en-US">("ur-PK");
 
@@ -152,6 +152,7 @@ export function useVoiceSalesman(subdomain: string, options?: UseVoiceSalesmanOp
   const holdingSpokenForEpochRef = useRef<number>(-1);
   const pendingScrollTargetRef = useRef<{ productId: string; productName: string } | null>(null);
   const scrollFallbackTimerRef = useRef<any>(null);
+  const lastProductContextRef = useRef<{ name: string; price?: number; category?: string } | null>(null);
 
   useEffect(() => {
     langRef.current = lang;
@@ -325,10 +326,20 @@ export function useVoiceSalesman(subdomain: string, options?: UseVoiceSalesmanOp
       }
 
       if (!isMutedRef.current) {
-        const reply =
-          langRef.current === "ur-PK" ? "Ji sir, batayein kya madad karoon?" : "Yes sir, how can I help?";
+        const ctxProd = lastProductContextRef.current;
+        const reply = ctxProd
+          ? langRef.current === "ur-PK"
+            ? `Ji sir, aap ${ctxProd.name} dekh rahe the${ctxProd.price ? ` (Rs ${Math.round(ctxProd.price)})` : ""} — kya aap isay book karein ya agla option dekhein?`
+            : `Yes sir, continuing with ${ctxProd.name}${ctxProd.price ? ` at Rs ${Math.round(ctxProd.price)}` : ""} — would you like to book it or see another option?`
+          : langRef.current === "ur-PK"
+          ? "Ji sir, batayein kaun si category ya item dekhna chahenge?"
+          : "Yes sir, which category or product would you like to check next?";
         const tts =
-          langRef.current === "ur-PK" ? "جی سر، بتائیں کیا مدد کروں؟" : reply;
+          langRef.current === "ur-PK"
+            ? ctxProd
+              ? `جی سر، آپ ${ctxProd.name} دیکھ رہے تھے، کیا میں یہ بک کر دوں یا اگلا آپشن دکھاؤں؟`
+              : "جی سر، بتائیں کون سی کیٹیگری یا آئٹم دیکھنا چاہیں گے؟"
+            : reply;
         setSalesmanReply(reply);
         playSpeechRef.current(reply, undefined, tts);
       } else {
@@ -615,7 +626,10 @@ export function useVoiceSalesman(subdomain: string, options?: UseVoiceSalesmanOp
           return;
         }
 
-        const reply = res.data.reply || res.data.spoken_text || "Ji, main aap ki madad ke liye hazir hoon.";
+        const ctxFallback = lastProductContextRef.current
+          ? `Sir aap ${lastProductContextRef.current.name} dekh rahe hain — kya aap is ki booking ya agla option dekhna chahenge?`
+          : "Batayein sir, aap ko kaun si category ya cheez dikhaoon?";
+        const reply = res.data.reply || res.data.spoken_text || ctxFallback;
         const spoken = res.data.spoken_text || reply;
         const ttsText = res.data.tts_text || undefined;
         const audioUrl = res.data.audio_url;
@@ -651,6 +665,18 @@ export function useVoiceSalesman(subdomain: string, options?: UseVoiceSalesmanOp
         if (toolCall && typeof toolCall.action === "string") {
           console.log("[Voice][ScreenAction]", toolCall);
           const scrollTarget = toolCall.product ?? toolCall.products?.[0] ?? null;
+          if (scrollTarget?.name) {
+            lastProductContextRef.current = {
+              name: String(scrollTarget.name),
+              price: typeof scrollTarget.price === "number" ? scrollTarget.price : undefined,
+              category: scrollTarget.category_name || scrollTarget.category || undefined,
+            };
+          } else if (toolCall.cart_item?.product_name) {
+            lastProductContextRef.current = {
+              name: String(toolCall.cart_item.product_name),
+              price: typeof toolCall.cart_item.price === "number" ? toolCall.cart_item.price : undefined,
+            };
+          }
           const scrollTargetId = scrollTarget?.id ? String(scrollTarget.id) : "";
           const scrollTargetName = scrollTarget?.name ? String(scrollTarget.name) : "";
           const isScrollableProduct =

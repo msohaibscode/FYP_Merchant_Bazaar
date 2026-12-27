@@ -1252,6 +1252,46 @@ async def chat_with_salesman(
             if was_corrected:
                 logger.info(f"[NamedProductGuard] Corrected mismatched LLM output to exact product '{named_product['name']}'")
 
+        # Ban generic dead-end filler whenever product or category context exists
+        if not handled_booking:
+            generic_filler_re = _re.compile(
+                r"\b(?:batayein?\s+kya\s+madad\s+karoo?n|kya\s+madad\s+kar\s+sakta|madad\s+ke\s+liye\s+hazir|how\s+can\s+i\s+help|how\s+may\s+i\s+assist|dobara\s+bata\s+sakte\s+hain)\b",
+                _re.IGNORECASE,
+            )
+            if generic_filler_re.search(raw_reply or ""):
+                ctx_prod = None
+                if tool_call_payload and getattr(tool_call_payload, "product", None):
+                    ctx_prod = tool_call_payload.product
+                elif selected_product_id:
+                    ctx_prod = assistant_tools.get_product(store_id=store_id, db=db, product_id=str(selected_product_id))
+                elif active_category_lock and locked_candidates:
+                    ctx_prod = locked_candidates[0]
+                if ctx_prod:
+                    p_name = ctx_prod.get("name", "item")
+                    p_price = int(round(float(ctx_prod.get("price", 0))))
+                    raw_reply = (
+                        f"Sir, {p_name} is Rs {p_price} and in stock — would you like me to book it or show another option?"
+                        if is_english
+                        else f"Sir yeh {p_name} Rs {p_price} mein available hai — kya main yeh book kar doon ya is ka agla option dikhaoon?"
+                    )
+                    raw_tts_text = raw_reply if is_english else roman_urdu_to_urdu_script(raw_reply)
+                    if not tool_call_payload:
+                        tool_call_payload = ToolCallPayload(
+                            action="highlight_product",
+                            product=ctx_prod,
+                            products=locked_candidates or [ctx_prod],
+                            explicit_filter=False,
+                            message=p_name,
+                        )
+                    logger.info("[NoGenericFiller] Replaced generic filler with context product=%r", p_name)
+                elif active_category_lock:
+                    raw_reply = (
+                        f"In {active_category_lock}, what price range or color would you prefer sir?"
+                        if is_english
+                        else f"Sir {active_category_lock} mein aap ko kis range ya color mein item dekhna hai?"
+                    )
+                    raw_tts_text = raw_reply if is_english else roman_urdu_to_urdu_script(raw_reply)
+
         # Handle order_placed: clear conversation context if order was placed
         if tool_call_payload and tool_call_payload.action == "order_placed":
             if req.session_id:
