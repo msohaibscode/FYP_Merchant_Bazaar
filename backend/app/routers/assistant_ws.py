@@ -17,6 +17,7 @@ from app.services.tts_service import tts_service
 from app.services.vad_service import vad_service, TurnState
 from app.services.conversation_context_service import conversation_context_service
 from app.services.addressedness_service import addressedness_service
+from app.services.voice_order_service import voice_order_service
 
 logger = logging.getLogger("assistant_ws")
 router = APIRouter()
@@ -658,6 +659,9 @@ async def assistant_voice_websocket(websocket: WebSocket, store_slug: str):
             await tts_service.cancel_session_tts(session.session_id)
             await tts_service.clear_cancel_token(session.session_id)
             await stt_service.clear_session_buffer(session.session_id)
+            # Voice session ended: drop any in-flight order preparation state so
+            # a stale explicit-approval can never be submitted on a new session.
+            voice_order_service.cleanup_session(session.session_id)
             await voice_session_manager.remove_session(session.session_id)
         try:
             await websocket.close(code=status.WS_1000_NORMAL_CLOSURE)

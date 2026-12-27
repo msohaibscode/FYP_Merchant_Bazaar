@@ -7,6 +7,7 @@ from datetime import datetime
 class StoreKnowledgeUpdate(BaseModel):
     salesman_name: Optional[str] = Field(None, max_length=100)
     salesman_gender: Optional[str] = Field("male", max_length=20)
+    max_discount_percent: Optional[int] = Field(None, ge=0, le=100)
     business_description: Optional[str] = Field(None, max_length=5000)
     return_policy: Optional[str] = Field(None, max_length=3000)
     sales_pitch: Optional[str] = Field(None, max_length=2000)
@@ -18,6 +19,7 @@ class StoreKnowledgeResponse(BaseModel):
     store_id: UUID
     salesman_name: Optional[str] = None
     salesman_gender: Optional[str] = "male"
+    max_discount_percent: int = 0
     business_description: Optional[str] = None
     return_policy: Optional[str] = None
     sales_pitch: Optional[str] = None
@@ -53,20 +55,26 @@ class ToolCallPayload(BaseModel):
     """
     action: Literal[
         "filter_products",
+        "highlight_product",
+        "show_all_products",
         "open_product",
         "add_to_cart",
         "go_to_checkout",
         "collect_order_info",
         "confirm_order",
         "order_placed",
+        "order_status",
         "get_policy",
     ]
 
-    # Populated for action == "filter_products"
+    # Populated for action == "filter_products" or "show_all_products"
     products: Optional[List[Dict[str, Any]]] = None
 
-    # Populated for action == "open_product"
+    # Populated for action == "open_product" or "highlight_product"
     product: Optional[Dict[str, Any]] = None
+
+    # True only when customer explicitly asked to filter/narrow the grid
+    explicit_filter: Optional[bool] = False
 
     # Populated for action == "add_to_cart"
     # Shape mirrors CartContext.CartItem interface
@@ -84,6 +92,9 @@ class ToolCallPayload(BaseModel):
     # Populated for action == "order_placed"
     order_id: Optional[str] = None
 
+    # Populated for action == "order_status" (safe public tracking payload)
+    order_status: Optional[Dict[str, Any]] = None
+
     # Optional UI display message
     message: Optional[str] = None
 
@@ -91,7 +102,17 @@ class ToolCallPayload(BaseModel):
 class SalesmanChatResponse(BaseModel):
     reply: str
     spoken_text: str
+    tts_text: Optional[str] = None
+    voice: Optional[str] = None
     suggested_action: Optional[str] = None
     audio_url: Optional[str] = None
+    audio_urls: Optional[List[str]] = None
+    customer_name: Optional[str] = None
+    salesman_name: Optional[str] = None
     # Backward-compatible: None when AI responds with text only
     tool_call: Optional[ToolCallPayload] = None
+    # Module 11 observability / graceful-degradation fields (all optional)
+    correlation_id: Optional[str] = None
+    error_category: Optional[str] = None
+    degraded_mode: Optional[str] = None  # "text_only" | "capped" | None
+    metrics: Optional[Dict[str, Any]] = None

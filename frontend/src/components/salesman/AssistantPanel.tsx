@@ -1,0 +1,484 @@
+"use client";
+
+import React, { useEffect, useState } from "react";
+import AnimatedSalesmanCharacter from "./AnimatedSalesmanCharacter";
+import { OrderCollectionCard, OrderStatusCard, ProductMiniCard } from "./PanelOverlays";
+import { formatSalesmanName, type CharacterAnimation } from "./salesmanState";
+import type { SalesmanActionState } from "./useSalesmanActions";
+
+/**
+ * AssistantPanel (Mode B) — Minimal clean design
+ *
+ * Shows:
+ *  1. Small animated character
+ *  2. Agent's current reply text
+ *  3. Text input + Send button (uses the same /chat + TTS pipeline as voice)
+ *  4. Mic On/Off button + "Shop Manually" button
+ */
+export default function AssistantPanel({
+  storeName,
+  salesmanName,
+  primaryColor,
+  characterState,
+  replyText,
+  partialTranscript,
+  finalTranscript,
+  micError,
+  sttError,
+  reducedMotion,
+  isListening,
+  isSpeaking = false,
+  isPaused = false,
+  isStopped = false,
+  isSending = false,
+  actions,
+  onToggleMic,
+  onSendMessage,
+  onManualMode,
+  onResume,
+  onPanelReopen,
+}: {
+  storeName: string;
+  salesmanName: string;
+  primaryColor: string;
+  characterState: CharacterAnimation;
+  statusLabel: string;
+  replyText: string;
+  partialTranscript: string;
+  finalTranscript: string;
+  micError: string;
+  sttError: string;
+  reducedMotion: boolean;
+  isListening: boolean;
+  isSpeaking: boolean;
+  isMuted: boolean;
+  isPaused: boolean;
+  isStopped?: boolean;
+  isSending?: boolean;
+  lang: "ur-PK" | "en-US";
+  selectedVoiceId: string | null;
+  actions: SalesmanActionState;
+  onToggleMic: () => void;
+  onSendMessage?: (text: string) => void | Promise<void>;
+  onToggleMute: () => void;
+  onStopSpeaking: () => void;
+  onTogglePause: () => void;
+  onResume?: () => void;
+  onPanelReopen?: () => void;
+  onDisableAgent: () => void;
+  onManualMode: () => void;
+  onLanguageSwitch: () => void;
+  onVoicePreview: (voiceId: string) => void;
+  onVoiceSelect: (voiceId: string) => void;
+  onReactivateWelcome: () => void;
+}) {
+  const [collapsed, setCollapsed] = useState(false);
+  const [isNarrow, setIsNarrow] = useState(false);
+  const [draft, setDraft] = useState("");
+  const hasUserToggledRef = React.useRef(false);
+  const touchStartYRef = React.useRef<number | null>(null);
+  const displaySalesmanName = formatSalesmanName(salesmanName, "AI Salesman");
+
+  useEffect(() => {
+    if (typeof window === "undefined" || !window.matchMedia) return;
+    const mq = window.matchMedia("(max-width: 900px)");
+    const apply = (matches: boolean) => {
+      setIsNarrow(matches);
+      // On mobile (<=900px / 375px), default to compact round corner icon unless user explicitly tapped open
+      if (matches && !hasUserToggledRef.current) {
+        setCollapsed(true);
+      }
+    };
+    apply(mq.matches);
+    const onChange = () => apply(mq.matches);
+    mq.addEventListener("change", onChange);
+    const onCollapseForCard = () => setCollapsed(true);
+    window.addEventListener("salesman:collapse_for_card", onCollapseForCard);
+    return () => {
+      mq.removeEventListener("change", onChange);
+      window.removeEventListener("salesman:collapse_for_card", onCollapseForCard);
+    };
+  }, []);
+
+  /* ── Collapsed state: small round corner icon on mobile, pill on desktop ── */
+  if (collapsed) {
+    if (isNarrow) {
+      return (
+        <button
+          type="button"
+          data-testid="mobile-salesman-icon"
+          onClick={() => {
+            hasUserToggledRef.current = true;
+            setCollapsed(false);
+            onPanelReopen?.();
+          }}
+          aria-label={`Open ${displaySalesmanName} AI Salesman`}
+          style={{
+            position: "fixed",
+            bottom: "16px",
+            right: "16px",
+            width: "52px",
+            height: "52px",
+            zIndex: 9998,
+            background: primaryColor,
+            color: "#fff",
+            border: "none",
+            borderRadius: "9999px",
+            padding: 0,
+            boxShadow: isSpeaking
+              ? `0 0 0 5px ${primaryColor}33, 0 6px 20px rgba(0,0,0,0.24)`
+              : "0 6px 20px rgba(0,0,0,0.22)",
+            cursor: "pointer",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            fontSize: "1.35rem",
+            transition: "box-shadow 0.25s ease",
+          }}
+        >
+          <span aria-hidden="true">👨‍💼</span>
+        </button>
+      );
+    }
+    return (
+      <button
+        type="button"
+        onClick={() => {
+          hasUserToggledRef.current = true;
+          setCollapsed(false);
+          onPanelReopen?.();
+        }}
+        aria-label="Open AI Salesman"
+        style={{
+          position: "fixed",
+          bottom: "20px",
+          right: "20px",
+          zIndex: 9998,
+          background: primaryColor,
+          color: "#fff",
+          border: "none",
+          borderRadius: "9999px",
+          padding: "0.5rem 1rem",
+          fontWeight: 700,
+          fontSize: "0.8rem",
+          boxShadow: "0 6px 20px rgba(0,0,0,0.2)",
+          cursor: "pointer",
+          display: "flex",
+          alignItems: "center",
+          gap: "0.4rem",
+        }}
+      >
+        <span style={{ fontSize: "1.1rem" }}>👨‍💼</span>
+        <span>{displaySalesmanName}</span>
+      </button>
+    );
+  }
+
+  /* ── Panel position — bottom-sheet on mobile (<900px), corner card on desktop ── */
+  const panelStyle: React.CSSProperties = isNarrow
+    ? {
+        position: "fixed",
+        left: 0,
+        right: 0,
+        bottom: 0,
+        width: "100%",
+        maxWidth: "100vw",
+        maxHeight: "34vh",
+        overflowY: "auto",
+        borderRadius: "16px 16px 0 0",
+        padding: "0.55rem 0.75rem",
+        zIndex: 9998,
+      }
+    : {
+        position: "fixed",
+        right: "20px",
+        bottom: "20px",
+        width: "260px",
+        borderRadius: "16px",
+        padding: "0.75rem",
+        zIndex: 9998,
+      };
+
+  const displayText = partialTranscript
+    ? `Listening: "${partialTranscript}"`
+    : replyText && !replyText.toLowerCase().includes("unavailable") && replyText.length > 5
+    ? replyText
+    : `Assalam-o-Alaikum! Main ${displaySalesmanName} hoon, ${storeName} ka AI Salesman. Aap ko kya chahiye?`;
+
+  return (
+    <aside
+      aria-label="AI Salesman assistant panel"
+      data-testid="assistant-panel"
+      data-mobile-sheet={isNarrow ? "true" : "false"}
+      onTouchStart={(e) => {
+        touchStartYRef.current = e.touches?.[0]?.clientY ?? null;
+      }}
+      onTouchEnd={(e) => {
+        const startY = touchStartYRef.current;
+        const endY = e.changedTouches?.[0]?.clientY ?? null;
+        touchStartYRef.current = null;
+        if (isNarrow && startY !== null && endY !== null && endY - startY > 45) {
+          hasUserToggledRef.current = true;
+          setCollapsed(true);
+        }
+      }}
+      style={{
+        background: "#ffffff",
+        border: `2px solid ${primaryColor}20`,
+        boxShadow: "0 -4px 24px rgba(0,0,0,0.14)",
+        boxSizing: "border-box",
+        fontFamily: "var(--font-geist-sans), sans-serif",
+        ...panelStyle,
+      }}
+    >
+      {/* Mobile swipe-down grabber handle */}
+      {isNarrow && (
+        <div
+          aria-hidden="true"
+          style={{
+            width: "36px",
+            height: "4px",
+            borderRadius: "9999px",
+            background: "#d1d5db",
+            margin: "0 auto 0.35rem auto",
+          }}
+        />
+      )}
+
+      {/* Header: capitalized name + close */}
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "0.4rem" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: "0.45rem", minWidth: 0 }}>
+          {isNarrow && (
+            <AnimatedSalesmanCharacter
+              state={characterState}
+              size={38}
+              primaryColor={primaryColor}
+              reducedMotion={reducedMotion}
+            />
+          )}
+          <span style={{ fontSize: "0.75rem", fontWeight: 800, color: "#111827", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+            {displaySalesmanName} · {storeName}
+          </span>
+        </div>
+        <button
+          type="button"
+          onClick={() => {
+            hasUserToggledRef.current = true;
+            setCollapsed(true);
+          }}
+          aria-label="Collapse"
+          style={{
+            background: "transparent",
+            border: "none",
+            color: "#9ca3af",
+            fontSize: "1.1rem",
+            cursor: "pointer",
+            lineHeight: 1,
+            flexShrink: 0,
+          }}
+        >
+          &times;
+        </button>
+      </div>
+
+      {/* Small character on desktop */}
+      {!isNarrow && (
+        <div style={{ display: "flex", justifyContent: "center", marginTop: "0.4rem" }}>
+          <AnimatedSalesmanCharacter
+            state={characterState}
+            size={80}
+            primaryColor={primaryColor}
+            reducedMotion={reducedMotion}
+          />
+        </div>
+      )}
+
+      {/* Agent reply bubble */}
+      <div
+        style={{
+          marginTop: isNarrow ? "0.25rem" : "0.4rem",
+          fontSize: isNarrow ? "0.74rem" : "0.78rem",
+          color: "#1f2937",
+          lineHeight: 1.4,
+          background: "#f9fafb",
+          padding: isNarrow ? "0.35rem 0.5rem" : "0.5rem 0.6rem",
+          borderRadius: "10px",
+          borderLeft: `3px solid ${primaryColor}`,
+          maxHeight: isNarrow ? "3.2em" : undefined,
+          overflowY: isNarrow ? "auto" : undefined,
+        }}
+      >
+        {displayText}
+      </div>
+
+      {/* Customer transcript */}
+      {!partialTranscript && finalTranscript && !isNarrow && (
+        <div style={{ fontSize: "0.7rem", color: "#6b7280", marginTop: "0.3rem" }}>
+          You: &ldquo;{finalTranscript}&rdquo;
+        </div>
+      )}
+
+      {/* Module 9 overlays (product card hidden inside mobile sheet so full catalog card stays visible above) */}
+      {!isNarrow && actions.recommendedProduct && !actions.orderField && (
+        <ProductMiniCard
+          product={actions.recommendedProduct}
+          primaryColor={primaryColor}
+          onView={() =>
+            window.dispatchEvent(
+              new CustomEvent("salesman:action", {
+                detail: { action: "open_product", product: actions.recommendedProduct },
+              })
+            )
+          }
+        />
+      )}
+      {actions.orderField && (
+        <OrderCollectionCard
+          field={actions.orderField}
+          summary={actions.orderSummary}
+          primaryColor={primaryColor}
+        />
+      )}
+      {actions.orderStatus && <OrderStatusCard status={actions.orderStatus} />}
+
+      {/* Agent paused indicator (semantic stop mode) */}
+      {(isStopped || isPaused) && (
+        <div
+          role="status"
+          style={{
+            marginTop: "0.35rem",
+            padding: "0.35rem 0.55rem",
+            borderRadius: "8px",
+            background: "#fef3c7",
+            color: "#92400e",
+            fontSize: "0.7rem",
+            fontWeight: 700,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: "0.4rem",
+          }}
+        >
+          <span>⏸ Paused — say &ldquo;{salesmanName}&rdquo;</span>
+          {onResume && (
+            <button
+              type="button"
+              onClick={onResume}
+              style={{
+                border: "none",
+                borderRadius: "6px",
+                padding: "0.2rem 0.45rem",
+                background: primaryColor,
+                color: "#ffffff",
+                fontSize: "0.68rem",
+                fontWeight: 700,
+                cursor: "pointer",
+              }}
+            >
+              Resume
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Voice / STT error hint if browser doesn't support or mic blocked */}
+      {(micError || sttError) && (
+        <div style={{ fontSize: "0.68rem", color: "#b91c1c", marginTop: "0.35rem", lineHeight: 1.35 }}>
+          {micError || sttError}
+        </div>
+      )}
+
+      {/* Text chat fallback / typing input */}
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          const msg = draft.trim();
+          if (!msg || !onSendMessage) return;
+          setDraft("");
+          void onSendMessage(msg);
+        }}
+        style={{ display: "flex", gap: "0.35rem", marginTop: "0.5rem" }}
+      >
+        <input
+          type="text"
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          placeholder="Type a message..."
+          aria-label="Type a message to AI Salesman"
+          style={{
+            flex: 1,
+            minWidth: 0,
+            padding: "0.4rem 0.55rem",
+            borderRadius: "8px",
+            border: "1px solid #d1d5db",
+            fontSize: "0.74rem",
+            color: "#111827",
+            background: "#ffffff",
+            outline: "none",
+          }}
+        />
+        <button
+          type="submit"
+          disabled={!draft.trim() || isSending}
+          aria-label="Send message"
+          style={{
+            padding: "0.4rem 0.7rem",
+            borderRadius: "8px",
+            border: "none",
+            background: !draft.trim() || isSending ? "#e5e7eb" : primaryColor,
+            color: !draft.trim() || isSending ? "#6b7280" : "#ffffff",
+            fontSize: "0.72rem",
+            fontWeight: 700,
+            cursor: !draft.trim() || isSending ? "not-allowed" : "pointer",
+            flexShrink: 0,
+          }}
+        >
+          {isSending ? "..." : "Send"}
+        </button>
+      </form>
+
+      {/* Mic On/Off + Shop Manually controls */}
+      <div style={{ display: "flex", gap: "0.4rem", marginTop: "0.45rem" }}>
+        <button
+          type="button"
+          onClick={onToggleMic}
+          aria-pressed={isListening}
+          aria-label={isListening ? "Turn microphone off" : "Turn microphone on"}
+          style={{
+            flex: 1,
+            padding: "0.45rem 0.4rem",
+            borderRadius: "8px",
+            border: isListening ? `1px solid ${primaryColor}` : "1px solid #d1d5db",
+            background: isListening ? `${primaryColor}12` : "#f9fafb",
+            color: isListening ? primaryColor : "#4b5563",
+            fontSize: "0.72rem",
+            fontWeight: 700,
+            cursor: "pointer",
+          }}
+        >
+          {isListening ? "🎙️ Mic On" : "🎤 Mic Off"}
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setCollapsed(true);
+            onManualMode();
+          }}
+          style={{
+            flex: 1,
+            padding: "0.45rem 0.4rem",
+            borderRadius: "8px",
+            border: `1px solid ${primaryColor}40`,
+            background: "transparent",
+            color: primaryColor,
+            fontSize: "0.72rem",
+            fontWeight: 700,
+            cursor: "pointer",
+          }}
+        >
+          Shop Manually
+        </button>
+      </div>
+    </aside>
+  );
+}

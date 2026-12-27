@@ -1,4 +1,5 @@
 import time
+import asyncio
 import logging
 import urllib.parse
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, status, Query, Request
@@ -14,10 +15,23 @@ logger = logging.getLogger("assistant")
 from app.models.product import Product, ProductStatus
 from app.dependencies.auth import get_current_seller
 from app.services import store_service, knowledge_service, groq_service, pdf_service
-from app.services.conversation_context_service import conversation_context_service
+from app.services.conversation_context_service import conversation_context_service, extract_customer_name
 from app.services.addressedness_service import addressedness_service
-from app.services.tts_service import tts_service
+from app.services.tts_service import (
+    tts_service,
+    DEFAULT_VOICE,
+    DEFAULT_FEMALE_VOICE,
+    MALE_ENGLISH_VOICE,
+    FEMALE_ENGLISH_VOICE,
+)
+from app.services.urdu_script_service import (
+    build_welcome_texts,
+    has_urdu_script,
+    roman_urdu_to_urdu_script,
+)
 from app.services.voice_order_service import voice_order_service
+from app.services import telemetry, prompt_guard
+from app.services.usage_monitor import usage_monitor, PLATFORM_TENANT
 from app.utils.rate_limiter import rate_limiter
 from app.schemas.assistant import (
     StoreKnowledgeUpdate,
@@ -43,14 +57,17 @@ def get_knowledge(
 
 
 @router.post("/knowledge", response_model=StoreKnowledgeResponse, summary="Save Store Knowledge Base")
-def save_knowledge(
+async def save_knowledge(
     data: StoreKnowledgeUpdate,
     current_seller: User = Depends(get_current_seller),
     db: Session = Depends(get_db),
 ):
     """Save or update store knowledge, business description, and return policy."""
     store = store_service.get_seller_store(db, current_seller.id)
-    return knowledge_service.update_store_knowledge(db, store.id, data)
+    knowledge = knowledge_service.update_store_knowledge(db, store.id, data)
+    invalidate_store_cache(store.slug)
+    await prewarm_welcome_cache(store, knowledge)
+    return knowledge
 
 
 @router.post("/knowledge/upload-doc", summary="Upload Brand Policy / Knowledge PDF Document")
@@ -85,6 +102,7 @@ async def upload_knowledge_document(
     knowledge.raw_content = extracted_text
     db.commit()
     db.refresh(knowledge)
+    invalidate_store_cache(store.slug)
 
     return {
         "status": "success",
@@ -94,10 +112,470 @@ async def upload_knowledge_document(
     }
 
 
-# ── In-Memory Caches (unchanged from original) ────────────────────────────────
+# ── In-Memory Caches & Helpers ────────────────────────────────────────────────
 
 _TTS_AUDIO_CACHE: dict = {}
-_STORE_DATA_CACHE: dict = {}  # key: clean_subdomain -> (expiry_ts, store_id, store_name, system_prompt, salesman_name, salesman_gender)
+_STORE_DATA_CACHE: dict = {}  # cleared on restart & invalidated on store/knowledge updates
+
+
+def _to_display_name(raw: str | None) -> str:
+    """Capitalizes multi-word salesman names cleanly (e.g. 'ahamd' -> 'Ahamd')."""
+    txt = (raw or "Asad").strip()
+    if not txt:
+        return "Asad"
+    return " ".join((w[0].upper() + w[1:]) if len(w) > 1 else w.upper() for w in txt.split())
+
+
+def _detect_store_category(db: Optional[Session], store_id, user_message: str) -> Optional[str]:
+    """Matches an active store Category row against customer's message for category locking."""
+    if db is None or not user_message:
+        return None
+    try:
+        from app.models.category import Category
+        cats = db.scalars(select(Category.name).where(Category.store_id == store_id)).all()
+    except Exception:
+        return None
+    msg = user_message.lower()
+    for c_name in cats:
+        cl = (c_name or "").strip().lower()
+        if not cl:
+            continue
+        stem = cl.rstrip("es").rstrip("s") if len(cl) > 3 else cl
+        if cl in msg or (stem and len(stem) >= 4 and stem in msg):
+            return c_name
+    return None
+
+
+def _snapshot_turn_state(session_id: Optional[str], store_slug: str) -> str:
+    """Pure diagnostic snapshot of session conversation + category + order state."""
+    if not session_id:
+        return "anon"
+    ctx = conversation_context_service.get_context(session_id, store_slug)
+    s_req = getattr(ctx, "shopping_requirements", None) if ctx else None
+    cat_lock = getattr(s_req, "category_lock", None) if s_req else None
+    sel_pid = getattr(s_req, "selected_product_id", None) if s_req else None
+    cname = getattr(ctx, "customer_name", None) if ctx else None
+    ord_sess = voice_order_service.get_session(session_id)
+    ord_state = ord_sess.state.value if ord_sess else None
+    return f"name={cname or '-'}|cat_lock={cat_lock or '-'}|selected={sel_pid or '-'}|order={ord_state or '-'}"
+
+
+def _infer_turn_intent(user_message: str, handled_booking: bool, named_product: Optional[dict], category_lock: Optional[str], tool_payload: Optional[ToolCallPayload]) -> str:
+    if handled_booking:
+        return "booking_or_order"
+    if tool_payload and tool_payload.action == "show_all_products":
+        return "show_all"
+    if named_product:
+        return "named_product"
+    if category_lock or (tool_payload and tool_payload.action in ("filter_products", "highlight_product")):
+        return "category_or_product_discovery"
+    return "general_chat"
+
+
+def _log_turn_trace(
+    clean_subdomain: str,
+    session_id: Optional[str],
+    transcript: str,
+    intent: str,
+    category: Optional[str],
+    tool_payload: Optional[ToolCallPayload],
+    state_before: str,
+    state_after: str,
+) -> None:
+    chosen = None
+    if tool_payload and getattr(tool_payload, "product", None):
+        p = tool_payload.product
+        p_cat = p.get("category") or p.get("category_name")
+        chosen = f"{p.get('name')} ({p_cat or 'uncat'})"
+    action_dispatched = tool_payload.action if tool_payload else None
+    logger.info(
+        "[AssistantTurn] store=%s session=%s transcript=%s intent=%s category=%s product_chosen=%s action_dispatched=%s state_before=%s state_after=%s",
+        clean_subdomain,
+        session_id or "anon",
+        telemetry.redact((transcript or "")[:160]),
+        intent,
+        category or "-",
+        chosen or "-",
+        action_dispatched or "-",
+        state_before,
+        state_after,
+    )
+
+
+def _is_booking_intent(user_message: str) -> bool:
+    import re as _re
+    return bool(_re.search(
+        r"\b(?:book\s+(?:this|it|kar\s*do|karo|karna|the\s+product)?|ye\s+book\s+kar\s*do|yeh\s+book\s+kar\s*do|"
+        r"book\s+this\s+product|ye\s+wala\s+le\s*loon|yeh\s+wala\s+le\s*loon|ye\s+le\s*loon\s*ga|"
+        r"order\s+kar\s*do|yeh\s+order\s+kar\s*do|cart\s+mein\s+daal\s*do|add\s+to\s+cart|book\s+kar\s*do)\b",
+        (user_message or "").strip(),
+        _re.IGNORECASE,
+    ))
+
+
+def _handle_booking_or_active_order(
+    db: Optional[Session],
+    store_id,
+    store_slug: str,
+    session_id: Optional[str],
+    user_message: str,
+    named_product: Optional[dict],
+    selected_product_id: Optional[str],
+    language: str,
+    correlation_id: str,
+) -> tuple[bool, str, str, ToolCallPayload | None]:
+    """
+    Handles direct booking ('ye book kar do', 'order kar do') and step-by-step
+    voice order fields (name -> mobile -> address -> summary -> confirm) deterministically.
+    """
+    import re as _re
+    from app.services import assistant_tools
+    is_english = bool(language and "en" in language.lower())
+
+    if _is_booking_intent(user_message):
+        target_id = (
+            str(named_product["id"]) if named_product
+            else (str(selected_product_id) if selected_product_id else None)
+        )
+        book_res = assistant_tools.book_current_product(
+            store_id=store_id,
+            db=db,
+            store_slug=store_slug,
+            session_id=session_id or correlation_id,
+            target_product_id=target_id,
+            language=language or "ur-PK",
+        )
+        rep = book_res.get("reply", "")
+        tts_t = rep if is_english else roman_urdu_to_urdu_script(rep)
+        payload = None
+        if book_res.get("success") and book_res.get("cart_item"):
+            payload = ToolCallPayload(
+                action="collect_order_info",
+                cart_item=book_res["cart_item"],
+                order_field=book_res.get("order_field", "name"),
+                message=f"Added {book_res['cart_item'].get('product_name', '')} to cart",
+            )
+        elif book_res.get("already_placed"):
+            payload = ToolCallPayload(action="order_placed", order_id=book_res.get("order_id"))
+        return True, rep, tts_t, payload
+
+    if session_id:
+        active_sess = voice_order_service.get_session(session_id)
+        active_states = {
+            "COLLECTING_NAME", "COLLECTING_EMAIL", "COLLECTING_PHONE",
+            "COLLECTING_ADDRESS", "ORDER_REVIEW_READY", "AWAITING_EXPLICIT_APPROVAL",
+        }
+        is_browse_switch = bool(_re.search(
+            r"\b(?:watches?|dikhao|aur\s+dikhao|saari\s+cheezein|price|stock)\b",
+            user_message, _re.IGNORECASE,
+        ))
+        if active_sess and active_sess.state.value in active_states and not is_browse_switch:
+            if _re.search(r"\b(?:cancel|rehne\s*do|nahi\s+chahiye|skip\s+order)\b", user_message, _re.IGNORECASE):
+                voice_order_service.cancel_collection(session_id)
+                rep = (
+                    "Order cancelled sir. Let me know if you want to browse anything else."
+                    if is_english else "Theek hai sir, order cancel kar diya hai. Batayein kya koi aur cheez dekhna chahenge?"
+                )
+                return True, rep, (rep if is_english else roman_urdu_to_urdu_script(rep)), None
+
+            step_res = voice_order_service.record_field(
+                session_id=session_id,
+                field_value=user_message,
+                language=language or "ur-PK",
+            )
+            payload = None
+            if step_res.get("already_placed"):
+                rep = (
+                    f"Your order ({step_res.get('order_id')}) is already placed!"
+                    if is_english else f"Aap ka order pehle hi confirm ho chuka hai (ID: {step_res.get('order_id')})."
+                )
+                payload = ToolCallPayload(action="order_placed", order_id=step_res.get("order_id"))
+            elif step_res.get("ready_to_submit"):
+                try:
+                    order_id = voice_order_service.confirm_and_submit(
+                        session_id=session_id, db=db, subdomain=store_slug,
+                    )
+                    rep = (
+                        f"Thank you sir! Your order has been confirmed. Order reference is {order_id}."
+                        if is_english else f"Shukriya sir! Aap ka order confirm ho gaya hai, order ID {order_id} hai."
+                    )
+                    payload = ToolCallPayload(action="order_placed", order_id=order_id)
+                except Exception as sub_err:
+                    rep = (
+                        f"Sorry, could not place order: {sub_err}"
+                        if is_english else f"Maazrat sir, order submit karte waqt masla aaya: {sub_err}"
+                    )
+            elif step_res.get("valid") and step_res.get("next_field") == "review":
+                summary = step_res.get("order_summary") or {}
+                items_txt = ", ".join(
+                    f"{it.get('product_name')} x{it.get('quantity', 1)}"
+                    for it in summary.get("line_items", [])
+                )
+                total_amt = int(round(float(summary.get("total_amount", 0))))
+                cname = summary.get("customer_name", "")
+                cphone = summary.get("customer_phone_raw") or summary.get("customer_phone_masked", "")
+                caddr = summary.get("delivery_address", "")
+                rep = (
+                    f"Please confirm your order: Name {cname}, Phone {cphone}, Address {caddr}, Items {items_txt}, Total Rs {total_amt} Cash on Delivery. Shall I confirm it?"
+                    if is_english
+                    else f"Order details sun lein sir: Naam {cname}, Mobile {cphone}, Address {caddr}, Item {items_txt}, Total Rs {total_amt} Cash on Delivery. Kya main order confirm kar doon?"
+                )
+                payload = ToolCallPayload(action="confirm_order", order_field="review", order_summary=summary)
+            elif step_res.get("valid") and step_res.get("next_field"):
+                nf = step_res["next_field"]
+                rep = step_res.get("prompt") or (
+                    f"Please share your {nf}." if is_english else f"Kindly apna {nf} batayein."
+                )
+                payload = ToolCallPayload(action="collect_order_info", order_field=nf)
+            elif step_res.get("order_summary"):
+                summary = step_res["order_summary"]
+                rep = (
+                    "Please say yes or confirm order to place it."
+                    if is_english else "Order lagane ke liye 'yes' ya 'haan confirm karo' bolein."
+                )
+                payload = ToolCallPayload(action="confirm_order", order_field="review", order_summary=summary)
+            else:
+                rep = step_res.get("retry_prompt") or step_res.get("error") or (
+                    "Could you please repeat that detail?" if is_english else "Kindly woh detail dobara batayein?"
+                )
+            return True, rep, (rep if is_english else roman_urdu_to_urdu_script(rep)), payload
+
+    return False, "", "", None
+
+
+def _deterministic_catalog_rescue(
+    db: Session,
+    store_id,
+    store_slug: str,
+    user_message: str,
+    is_english: bool,
+    session_id: str | None,
+    category_lock: str | None = None,
+) -> tuple[str, str, ToolCallPayload | None]:
+    """
+    When the LLM times out or hits transient 429 limits on a valid transcript,
+    answer deterministically from DB products instead of emitting a false
+    'could not hear you' error fallback.
+    """
+    import re as _re
+    from app.services import assistant_tools
+    msg = (user_message or "").strip()
+
+    if _re.search(r"\b(?:saari\s+cheezein|sab\s+cheezein|sab\s+products|show\s+all|all\s+products|sab\s+dikhao)\b", msg, _re.IGNORECASE):
+        all_res = assistant_tools.show_all_products(store_id=store_id, db=db)
+        items = all_res.get("products", [])
+        payload = ToolCallPayload(action="show_all_products", products=items, explicit_filter=False, message="Showing all store products")
+        reply = (
+            f"Here is our complete collection of {len(items)} items. Which style catches your eye?"
+            if is_english
+            else f"Ji bilkul sir, hamari poori collection aap ke saamne hazir hai. Batayein kaun si cheez dekhni hai?"
+        )
+        tts = reply if is_english else roman_urdu_to_urdu_script(reply)
+        return reply, tts, payload
+
+    all_res = assistant_tools.show_all_products(store_id=store_id, db=db, in_stock_only=True)
+    catalog = all_res.get("products", [])
+    named = assistant_tools.resolve_named_product_in_message(db, store_id, msg, catalog_override=catalog)
+    if named:
+        matches = [named]
+    else:
+        stop_words = {"kaun", "si", "hain", "hai", "kya", "dikhao", "aur", "doosri", "dusri", "next", "show", "me", "the", "a", "please", "mujhe", "price", "rate", "watch", "watches"}
+        tokens = [t for t in _re.findall(r"[a-zA-Z0-9]+", msg.lower()) if len(t) >= 3 and t not in stop_words]
+        kw = tokens[0] if tokens else None
+        matches = [p for p in catalog if not kw or kw in (p.get("name", "") + " " + str(p.get("category") or "")).lower()]
+        if not matches and "watch" in msg.lower():
+            matches = [p for p in catalog if "watch" in (p.get("name", "") + " " + str(p.get("category") or "")).lower()]
+        if category_lock:
+            cat_matches = [
+                p for p in catalog
+                if str(p.get("category") or "").strip().lower() == category_lock.strip().lower()
+                or category_lock.strip().lower().rstrip("s") in str(p.get("name") or "").lower()
+            ]
+            if cat_matches:
+                matches = [p for p in matches if p in cat_matches] or cat_matches
+        if not matches:
+            matches = catalog
+
+    if matches:
+        target = matches[0]
+        if session_id and store_slug and len(matches) > 1:
+            try:
+                ctx = conversation_context_service.get_context(session_id, store_slug)
+                s_req = getattr(ctx, "shopping_requirements", None) if ctx else None
+                shown_ids = set(getattr(s_req, "discussed_product_ids", []) or []) if s_req else set()
+                unseen = [p for p in matches if p.get("id") not in shown_ids]
+                if unseen:
+                    target = unseen[0]
+            except Exception:
+                pass
+        price_val = int(round(float(target.get("price", 0))))
+        name = target.get("name", "item")
+        payload = ToolCallPayload(action="highlight_product", product=target, products=matches, explicit_filter=False, message=name)
+        reply = (
+            f"Sir, take a look at {name}, a lovely choice priced at Rs {price_val}. Would you like to check its details?"
+            if is_english
+            else f"Sir yeh check karein, {name} bohot pyaari item hai, price bhi munasib hai sirf Rs {price_val}. Kaisi lagi aap ko?"
+        )
+        tts = reply if is_english else roman_urdu_to_urdu_script(reply)
+        return reply, tts, payload
+
+    reply = (
+        "Our connection is a bit slow right now. Feel free to browse any item and ask me again."
+        if is_english
+        else "Thora sa connection slow hai sir, aap aaram se dekhein aur jo pasand aaye mujhse poochein."
+    )
+    tts = reply if is_english else roman_urdu_to_urdu_script(reply)
+    return reply, tts, None
+
+
+def _put_tts_cache(cache_key: tuple, audio_bytes: bytes) -> None:
+    if len(_TTS_AUDIO_CACHE) >= 200:
+        oldest_key = next(iter(_TTS_AUDIO_CACHE))
+        del _TTS_AUDIO_CACHE[oldest_key]
+    _TTS_AUDIO_CACHE[cache_key] = audio_bytes
+
+
+def invalidate_store_cache(store_slug: str) -> None:
+    """Immediately evicts a store's cached system prompt/persona after edits."""
+    if not store_slug:
+        return
+    _STORE_DATA_CACHE.pop(store_slug.lower().strip(), None)
+
+
+_COMMON_PHRASES_PREWARMED = False
+
+_COMMON_PHRASE_PAIRS = [
+    ("السلام علیکم", "Assalam-o-Alaikum"),
+    ("ایک سیکنڈ سر، چیک کر رہا ہوں۔", "Ek second sir, check kar raha hoon."),
+    ("ایک منٹ سر، چیک کرتا ہوں۔", "Ek minute sir, check karta hoon."),
+    ("یہ چیک کریں۔", "Yeh check karein."),
+    ("بہت شکریہ!", "Bohat shukriya!"),
+]
+
+
+async def prewarm_common_phrases(voice: str = DEFAULT_VOICE) -> None:
+    """Background pre-warms frequent short phrases so TTS cache hits are instant (0ms)."""
+    global _COMMON_PHRASES_PREWARMED
+    if _COMMON_PHRASES_PREWARMED:
+        return
+    _COMMON_PHRASES_PREWARMED = True
+    for urdu_txt, roman_txt in _COMMON_PHRASE_PAIRS:
+        cache_key = (urdu_txt, voice)
+        if cache_key in _TTS_AUDIO_CACHE:
+            continue
+        try:
+            audio, used_v = await tts_service.synthesize_with_voice_lock(
+                urdu_txt,
+                voice=voice,
+                fallback_text=roman_txt,
+                per_voice_timeout=3.0,
+            )
+            if audio:
+                _put_tts_cache((urdu_txt, used_v), audio)
+        except Exception:
+            pass
+
+
+async def _prewarm_remaining_sentences(
+    sentences: list[str],
+    spoken_sentences: list[str],
+    voice: str,
+    session_id: str | None,
+    language: str,
+) -> None:
+    """Pre-synthesizes sentences 2..N in the background while sentence 1 plays."""
+    for idx, sent in enumerate(sentences):
+        cache_key = (sent, voice)
+        if cache_key in _TTS_AUDIO_CACHE:
+            continue
+        fb = spoken_sentences[idx] if idx < len(spoken_sentences) else sent
+        try:
+            audio, used_v = await tts_service.synthesize_with_voice_lock(
+                sent,
+                voice=voice,
+                fallback_text=fb,
+                session_id=session_id,
+                language=language,
+            )
+            if audio:
+                _put_tts_cache((sent, used_v), audio)
+        except Exception:
+            pass
+
+
+async def prewarm_welcome_cache(store: Store, knowledge=None, db: Session | None = None) -> dict:
+    """
+    Pre-synthesizes and caches the store's welcome greeting audio so the
+    greeting plays immediately when a customer opens the storefront.
+    Never raises on TTS provider timeouts.
+    """
+    if not store:
+        return {"warmed": False}
+    store_name = store.name or "our store"
+    salesman_name = (knowledge.salesman_name if knowledge and knowledge.salesman_name else "Asad")
+    salesman_gender = (
+        knowledge.salesman_gender.lower().strip()
+        if knowledge and knowledge.salesman_gender
+        else "male"
+    )
+    is_female = salesman_gender == "female"
+
+    warmed_voices = []
+    for lang, voice in (
+        ("ur-PK", DEFAULT_FEMALE_VOICE if is_female else DEFAULT_VOICE),
+        ("en-US", FEMALE_ENGLISH_VOICE if is_female else MALE_ENGLISH_VOICE),
+    ):
+        display_msg, tts_msg = build_welcome_texts(
+            store_name=store_name,
+            salesman_name=salesman_name,
+            language=lang,
+            salesman_gender=salesman_gender,
+        )
+        clean_tts = groq_service.clean_for_speech(tts_msg)
+        clean_display = groq_service.clean_for_speech(display_msg)
+        cache_key = (clean_tts, voice)
+        if cache_key in _TTS_AUDIO_CACHE:
+            warmed_voices.append(voice)
+            continue
+        try:
+            audio_bytes = await asyncio.wait_for(
+                tts_service.synthesize_single_sentence(
+                    clean_tts,
+                    voice=voice,
+                    fallback_text=clean_display,
+                ),
+                timeout=12.0,
+            )
+            if audio_bytes:
+                _put_tts_cache(cache_key, audio_bytes)
+                warmed_voices.append(voice)
+        except Exception as exc:
+            logger.warning(f"[prewarm_welcome_cache] Prewarm skipped for {voice}: {exc}")
+
+    # Also pre-warm common phrases and top product lines when published
+    if db is not None:
+        try:
+            top_prods = db.scalars(
+                select(Product).where(Product.store_id == store.id, Product.status == ProductStatus.ACTIVE).limit(5)
+            ).all()
+            target_v = DEFAULT_FEMALE_VOICE if is_female else DEFAULT_VOICE
+            asyncio.create_task(prewarm_common_phrases(target_v))
+            if top_prods:
+                async def _warm_publish_prods():
+                    for p in top_prods:
+                        line = f"Ji, {p.name} ki price Rs {int(round(float(p.price)))} hai."
+                        u_line = roman_urdu_to_urdu_script(line)
+                        try:
+                            b, v = await tts_service.synthesize_with_voice_lock(u_line, voice=target_v, fallback_text=line, per_voice_timeout=2.4)
+                            if b:
+                                _put_tts_cache((u_line, v), b)
+                        except Exception:
+                            pass
+                asyncio.create_task(_warm_publish_prods())
+        except Exception:
+            pass
+
+    return {"warmed": bool(warmed_voices), "voices": warmed_voices}
 
 
 # ── Public TTS Endpoint ───────────────────────────────────────────────────────
@@ -109,7 +587,12 @@ async def stream_salesman_tts(text: str = Query(..., min_length=1), voice: str =
     if not clean_text:
         raise HTTPException(status_code=400, detail="Empty text provided.")
 
-    cache_key = (clean_text, voice)
+    # Guarantee Urdu voices always receive Urdu script even if a caller passes Roman Urdu
+    tts_input = clean_text
+    if voice.startswith("ur-") and not has_urdu_script(clean_text):
+        tts_input = roman_urdu_to_urdu_script(clean_text)
+
+    cache_key = (tts_input, voice)
     if cache_key in _TTS_AUDIO_CACHE:
         return Response(
             content=_TTS_AUDIO_CACHE[cache_key],
@@ -118,21 +601,24 @@ async def stream_salesman_tts(text: str = Query(..., min_length=1), voice: str =
         )
 
     try:
-        audio_bytes = await tts_service.synthesize_single_sentence(clean_text, voice=voice)
+        audio_bytes = await tts_service.synthesize_single_sentence(
+            tts_input,
+            voice=voice,
+            fallback_text=clean_text,
+        )
         if not audio_bytes:
-            raise HTTPException(status_code=502, detail="TTS synthesis returned no audio.")
+            raise HTTPException(status_code=503, detail="Spoken audio is temporarily unavailable.")
 
-        # LRU-style eviction: remove oldest entry when cache is full
-        if len(_TTS_AUDIO_CACHE) >= 200:
-            oldest_key = next(iter(_TTS_AUDIO_CACHE))
-            del _TTS_AUDIO_CACHE[oldest_key]
-        _TTS_AUDIO_CACHE[cache_key] = audio_bytes
+        usage_monitor.record_tts(PLATFORM_TENANT, len(tts_input))
+        _put_tts_cache(cache_key, audio_bytes)
 
         return Response(
             content=audio_bytes,
             media_type="audio/mpeg",
             headers={"Cache-Control": "public, max-age=86400"},
         )
+    except HTTPException:
+        raise
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"TTS synthesis error: {str(exc)}")
 
@@ -143,51 +629,105 @@ async def stream_salesman_tts(text: str = Query(..., min_length=1), voice: str =
 async def get_welcome_greeting(
     subdomain: str,
     language: str = Query("ur-PK", description="Language preference: ur-PK or en-US"),
+    session_id: str | None = Query(None, description="Optional session ID for voice lock"),
     db: Session = Depends(get_db),
 ):
     """Generates an initial greeting when customer enters the storefront."""
     clean_subdomain = subdomain.lower().strip()
+    safe_session_id = telemetry.sanitize_session_id(session_id)
     store = db.scalar(select(Store).where(Store.slug == clean_subdomain))
     store_name = store.name if store else "our store"
 
     knowledge = knowledge_service.get_or_create_knowledge(db, store.id) if store else None
-    salesman_name = (knowledge.salesman_name if knowledge and knowledge.salesman_name else "Asad")
+    salesman_name = _to_display_name(knowledge.salesman_name if knowledge and knowledge.salesman_name else "Asad")
     salesman_gender = (knowledge.salesman_gender.lower().strip() if knowledge and knowledge.salesman_gender else "male")
 
     is_english = bool(language and "en" in language.lower())
     if salesman_gender == "female":
-        voice = "en-US-JennyNeural" if is_english else "ur-PK-UzmaNeural"
+        default_voice = FEMALE_ENGLISH_VOICE if is_english else DEFAULT_FEMALE_VOICE
     else:
-        voice = "en-US-GuyNeural" if is_english else "ur-PK-AsadNeural"
+        default_voice = MALE_ENGLISH_VOICE if is_english else DEFAULT_VOICE
 
-    if is_english:
-        welcome_msg = f"Welcome to {store_name}! My name is {salesman_name}. How can I help you today?"
-    else:
-        welcome_msg = f"Assalam-o-Alaikum! Welcome to {store_name}. Mera naam {salesman_name} hai. Main aap ki kya madad kar sakta hoon?"
+    voice = tts_service.get_locked_voice(safe_session_id, language) or default_voice
+
+    welcome_msg, raw_tts_text = build_welcome_texts(
+        store_name=store_name,
+        salesman_name=salesman_name,
+        language=language,
+        salesman_gender=salesman_gender,
+    )
 
     clean_spoken = groq_service.clean_for_speech(welcome_msg)
-    encoded = urllib.parse.quote(clean_spoken)
+    clean_tts = groq_service.clean_for_speech(raw_tts_text)
+    used_voice = voice
 
-    # Pre-cache TTS audio
-    cache_key = (clean_spoken, voice)
-    if cache_key not in _TTS_AUDIO_CACHE:
+    # Non-blocking welcome: return immediately (<150ms) when TTS not cached and warm in background
+    cache_key = (clean_tts, voice)
+    welcome_audio_ready = cache_key in _TTS_AUDIO_CACHE
+    if welcome_audio_ready:
+        tts_service.set_locked_voice(safe_session_id, voice, language)
+    else:
         try:
-            audio_bytes = await tts_service.synthesize_single_sentence(clean_spoken, voice=voice)
-            if audio_bytes:
-                if len(_TTS_AUDIO_CACHE) >= 200:
-                    oldest_key = next(iter(_TTS_AUDIO_CACHE))
-                    del _TTS_AUDIO_CACHE[oldest_key]
-                _TTS_AUDIO_CACHE[cache_key] = audio_bytes
+            async def _bg_warm_welcome():
+                try:
+                    b, uv = await tts_service.synthesize_with_voice_lock(
+                        clean_tts,
+                        voice=voice,
+                        fallback_text=clean_spoken,
+                        per_voice_timeout=2.2,
+                        session_id=safe_session_id,
+                        language=language,
+                    )
+                    if b:
+                        _put_tts_cache((clean_tts, uv), b)
+                except Exception:
+                    pass
+            asyncio.create_task(_bg_warm_welcome())
         except Exception:
             pass
+        welcome_audio_ready = False
+
+    if not _COMMON_PHRASES_PREWARMED:
+        try:
+            asyncio.create_task(prewarm_common_phrases(used_voice))
+        except Exception:
+            pass
+    # Also ensure top store products are warmed on publish/first welcome if store object exists
+    if store and db is not None:
+        try:
+            top_prods = db.scalars(
+                select(Product).where(Product.store_id == store.id, Product.status == ProductStatus.ACTIVE).limit(5)
+            ).all()
+            if top_prods:
+                async def _warm_prods():
+                    for p in top_prods:
+                        line = f"Ji, {p.name} ki price Rs {int(round(float(p.price)))} hai."
+                        u_line = roman_urdu_to_urdu_script(line)
+                        try:
+                            b, v = await tts_service.synthesize_with_voice_lock(u_line, voice=used_voice, fallback_text=line, per_voice_timeout=2.4)
+                            if b:
+                                _put_tts_cache((u_line, v), b)
+                        except Exception:
+                            pass
+                asyncio.create_task(_warm_prods())
+        except Exception:
+            pass
+
+    encoded = urllib.parse.quote(clean_tts)
+    audio_url_value = (
+        f"/api/assistant/public/tts?text={encoded}&voice={used_voice}"
+        if welcome_audio_ready else None
+    )
 
     return {
         "reply": welcome_msg,
         "spoken_text": clean_spoken,
+        "tts_text": clean_tts,
+        "voice": used_voice,
         "store_name": store_name,
         "salesman_name": salesman_name,
         "salesman_gender": salesman_gender,
-        "audio_url": f"/api/assistant/public/tts?text={encoded}&voice={voice}",
+        "audio_url": audio_url_value,
     }
 
 
@@ -217,6 +757,28 @@ async def chat_with_salesman(
     clean_subdomain = subdomain.lower().strip()
     now_ts = time.time()
 
+    # Opportunistic hygiene: purge stale voice-order preparation sessions so
+    # outdated approvals can never be submitted after their TTL (10 minutes).
+    voice_order_service.cleanup_expired_sessions()
+
+    # ── Module 11: correlation, safe session id, budgets, latency stages ──
+    # Session ids are opaque bounded keys; malformed/spoofed ids fall back to
+    # anonymous so they can never abuse in-memory tenant/session dictionaries.
+    req.session_id = telemetry.sanitize_session_id(req.session_id)
+
+    correlation_id = telemetry.new_correlation_id()
+    latencies = telemetry.LatencyRecorder()
+    tenant_label = clean_subdomain
+    usage_decision = usage_monitor.decision(tenant_label)
+
+    logger.info(
+        "[AssistantSTT] store=%s session=%s lang=%s transcript=%s",
+        clean_subdomain,
+        req.session_id or "anon",
+        req.language or "ur-PK",
+        telemetry.redact(req.message),
+    )
+
     # ── Rate Limiting ──────────────────────────────────────────────────────
     client_ip = rate_limiter.get_client_ip(request)
     rate_limiter.check_rate_limit(
@@ -230,6 +792,7 @@ async def chat_with_salesman(
     cached = _STORE_DATA_CACHE.get(clean_subdomain)
     if cached and cached[0] > now_ts:
         _, store_id, store_name, system_prompt, salesman_name, salesman_gender = cached
+        salesman_name = _to_display_name(salesman_name)
     else:
         store = db.scalar(select(Store).where(Store.slug == clean_subdomain))
         if not store:
@@ -237,7 +800,7 @@ async def chat_with_salesman(
         store_id = store.id
         store_name = store.name
         knowledge = knowledge_service.get_or_create_knowledge(db, store.id)
-        salesman_name = (knowledge.salesman_name if knowledge and knowledge.salesman_name else "Asad")
+        salesman_name = _to_display_name(knowledge.salesman_name if knowledge and knowledge.salesman_name else "Asad")
         salesman_gender = (knowledge.salesman_gender if knowledge and knowledge.salesman_gender else "male")
         products = db.scalars(
             select(Product)
@@ -247,12 +810,55 @@ async def chat_with_salesman(
         system_prompt = knowledge_service.build_salesman_system_prompt(store, knowledge, products)
         _STORE_DATA_CACHE[clean_subdomain] = (
             now_ts + 300, store_id, store_name, system_prompt, salesman_name, salesman_gender
-        )    # ── Voice/TTS Selection ────────────────────────────────────────────────
+        )    # ── Module 11: prompt-injection guard (trusted pre-LLM enforcement) ────
+    guard = prompt_guard.inspect(req.message, req.language or "ur-PK")
+    latencies.mark("guard_ms")
+    if guard.blocked:
+        usage_monitor.record_blocked(tenant_label)
+        telemetry.log_event(
+            "PROMPT_INJECTION_BLOCKED",
+            correlation_id=correlation_id,
+            tenant=tenant_label,
+            injection_category=guard.category,
+        )
+        return SalesmanChatResponse(
+            reply=guard.reply,
+            spoken_text=guard.reply,
+            suggested_action="request_refused",
+            audio_url=None,
+            correlation_id=correlation_id,
+            error_category="PROMPT_INJECTION_BLOCKED",
+            degraded_mode="capped",
+            metrics=latencies.to_dict(),
+        )
+
+    # ── Module 11: tenant budget hard cap (storefront stays fully usable) ──
+    if usage_decision == "CAPPED":
+        capped_reply = telemetry.customer_message("AI_BUDGET_EXCEEDED")
+        telemetry.log_event(
+            "AI_BUDGET_EXCEEDED",
+            correlation_id=correlation_id,
+            tenant=tenant_label,
+            usage=usage_monitor.snapshot(tenant_label),
+        )
+        return SalesmanChatResponse(
+            reply=capped_reply,
+            spoken_text=capped_reply,
+            suggested_action=None,
+            audio_url=None,
+            correlation_id=correlation_id,
+            error_category="AI_BUDGET_EXCEEDED",
+            degraded_mode="capped",
+            metrics=latencies.to_dict(),
+        )
+
+    # ── Voice/TTS Selection (respects session voice lock) ──────────────────
     is_english = bool(req.language and "en" in req.language.lower())
     if salesman_gender == "female":
-        voice = "en-US-JennyNeural" if is_english else "ur-PK-UzmaNeural"
+        default_voice = FEMALE_ENGLISH_VOICE if is_english else DEFAULT_FEMALE_VOICE
     else:
-        voice = "en-US-GuyNeural" if is_english else "ur-PK-AsadNeural"
+        default_voice = MALE_ENGLISH_VOICE if is_english else DEFAULT_VOICE
+    voice = tts_service.get_locked_voice(req.session_id, req.language or "ur-PK") or default_voice
 
     # ── Addressedness Gate ─────────────────────────────────────────────────
     eval_res = await addressedness_service.evaluate_addressedness(
@@ -272,27 +878,35 @@ async def chat_with_salesman(
     if eval_res.action == "ASK_CLARIFICATION":
         clarify_reply = "Sir, are you speaking with me?" if is_english else "Sir, kya aap mujhse mukhatab hain?"
         clean_clarify = groq_service.clean_for_speech(clarify_reply)
-        encoded_clarify = urllib.parse.quote(clean_clarify)
+        clarify_tts = clean_clarify if is_english else roman_urdu_to_urdu_script(clean_clarify)
+        encoded_clarify = urllib.parse.quote(clarify_tts)
         return SalesmanChatResponse(
             reply=clarify_reply,
             spoken_text=clean_clarify,
+            tts_text=clarify_tts,
             suggested_action="ask_clarification",
             audio_url=f"/api/assistant/public/tts?text={encoded_clarify}&voice={voice}",
         )
 
     # ── Conversation Context ───────────────────────────────────────────────
+    state_before = _snapshot_turn_state(req.session_id, clean_subdomain)
     asst_msg_id = None
     effective_prompt = system_prompt
+    detected_customer_name = None
+    newly_detected_name = False
 
     if req.session_id:
         ctx = conversation_context_service.create_or_get_context(
             req.session_id, store_id, clean_subdomain
         )
+        prior_name = ctx.customer_name
         user_msg = conversation_context_service.add_user_message(
             session_id=req.session_id,
             content=req.message,
             store_slug=clean_subdomain,
         )
+        detected_customer_name = ctx.customer_name
+        newly_detected_name = bool(detected_customer_name and not prior_name)
         if ctx.customer_name:
             effective_prompt = (
                 f"{system_prompt}\n\n"
@@ -316,31 +930,67 @@ async def chat_with_salesman(
         asst_msg_id = asst_msg.message_id
 
         # ── Inject shopping context into system prompt ─────────────────
+        # Append the serialized shopping context to the authoritative prompt.
+        # Never rebuild the prompt here — that would discard store knowledge
+        # and the product catalog on cache-hit requests.
         shopping_ctx = getattr(ctx, "shopping_requirements", None)
         if shopping_ctx:
             from app.services.shopping_context import serialize_for_prompt
             ctx_str = serialize_for_prompt(shopping_ctx)
             if ctx_str:
-                # Rebuild prompt with shopping context included
-                effective_prompt = knowledge_service.build_salesman_system_prompt(
-                    store if "store" in dir() else type("S", (), {"name": store_name, "business_category": None})(),
-                    None,
-                    [],
-                    shopping_context_str=ctx_str,
-                )
-                # Re-attach customer name if known
-                if ctx.customer_name:
-                    effective_prompt += (
-                        f"\n\nCURRENT CUSTOMER: The customer's name is '{ctx.customer_name}'. "
-                        f"Address them respectfully by name."
-                    )
+                effective_prompt = f"{effective_prompt}\n\n{ctx_str}"
     else:
         history_dicts = [{"role": m.role, "content": m.content} for m in req.history]
+        non_sys_history = [m for m in req.history if m.role in ("user", "assistant")]
+        detected_customer_name = extract_customer_name(
+            req.message,
+            [],
+            is_welcome_turn=(len(non_sys_history) == 0),
+        )
+        newly_detected_name = bool(detected_customer_name)
+        if detected_customer_name:
+            effective_prompt = (
+                f"{system_prompt}\n\n"
+                f"CURRENT CUSTOMER: The customer's name is '{detected_customer_name}'. "
+                f"Address them respectfully by name."
+            )
 
     # ── Build tool execution context ───────────────────────────────────────
-    # Retrieve the latest cart items for order collection (passed from client history if present)
-    # For order collection, we snapshot the cart from the client history context
+    # Category Lock + Selected Product tracking
+    import re as _re
+    active_category_lock: str | None = None
+    selected_product_id: str | None = None
+    if req.session_id:
+        ctx_live = conversation_context_service.get_context(req.session_id, clean_subdomain)
+        if ctx_live:
+            from app.services.shopping_context import update_requirements, ShoppingRequirements, serialize_for_prompt
+            s_req = getattr(ctx_live, "shopping_requirements", None) or ShoppingRequirements()
+            if _re.search(r"\b(?:saari\s+cheezein|sab\s+cheezein|sab\s+products|saare\s+products|show\s+all|all\s+products|all\s+categories|sab\s+dikhao)\b", req.message, _re.IGNORECASE):
+                s_req, _ = update_requirements(s_req, {"unlock_category": True})
+            else:
+                detected_cat = _detect_store_category(db, store_id, req.message)
+                if detected_cat:
+                    s_req, _ = update_requirements(s_req, {"category_lock": detected_cat, "category": detected_cat})
+            ctx_live.shopping_requirements = s_req
+            active_category_lock = s_req.category_lock
+            selected_product_id = s_req.selected_product_id
+            lock_str = serialize_for_prompt(s_req)
+            if lock_str:
+                effective_prompt = f"{effective_prompt}\n\n{lock_str}"
+
+    # Retrieve the latest cart items for order collection
     cart_items_snapshot = _extract_cart_items_from_request(req)
+
+    # Pre-resolve named product in customer's message before LLM call
+    from app.services import assistant_tools
+    named_product = assistant_tools.resolve_named_product_in_message(db, store_id, req.message)
+    if named_product:
+        effective_prompt = (
+            f"{effective_prompt}\n\n"
+            f"CUSTOMER NAMED THIS EXACT PRODUCT: '{named_product['name']}' "
+            f"(Price: Rs {int(round(float(named_product['price'])))}, Stock: {named_product['stock_quantity']}). "
+            f"Answer ONLY about '{named_product['name']}' and highlight only '{named_product['name']}'."
+        )
 
     tool_context = {
         "store_id": store_id,
@@ -348,18 +998,52 @@ async def chat_with_salesman(
         "store_slug": clean_subdomain,
         "session_id": req.session_id or "",
         "language": req.language or "ur-PK",
+        "user_message": req.message,
+        "named_product": named_product,
+        "category_lock": active_category_lock,
         "cart_items": cart_items_snapshot,
+        # Module 11: tenant label for per-store usage/cost attribution
+        "tenant_label": tenant_label,
     }
 
-    # ── LLM Call with Tool Support ─────────────────────────────────────────
+    # ── LLM Call or Deterministic Booking / Voice Order Turn ───────────────
     tool_call_payload: ToolCallPayload | None = None
+    raw_tts_text: str = ""
     try:
-        raw_reply, tool_call_payload = await groq_service.call_groq_salesman_with_tools(
-            system_prompt=effective_prompt,
+        handled_booking, b_reply, b_tts, b_payload = _handle_booking_or_active_order(
+            db=db,
+            store_id=store_id,
+            store_slug=clean_subdomain,
+            session_id=req.session_id,
             user_message=req.message,
-            history=history_dicts,
-            tool_executor_context=tool_context,
+            named_product=named_product,
+            selected_product_id=selected_product_id,
+            language=req.language or "ur-PK",
+            correlation_id=correlation_id,
         )
+        if handled_booking:
+            raw_reply, raw_tts_text, tool_call_payload = b_reply, b_tts, b_payload
+        else:
+            raw_reply, raw_tts_text, tool_call_payload = await groq_service.call_groq_salesman_with_tools_bilingual(
+                system_prompt=effective_prompt,
+                user_message=req.message,
+                history=history_dicts,
+                tool_executor_context=tool_context,
+            )
+
+        # Validate before speaking: reply and highlight MUST match customer-named product
+        if named_product:
+            all_cat = assistant_tools.show_all_products(store_id=store_id, db=db).get("products", [])
+            raw_reply, raw_tts_text, tool_call_payload, was_corrected = assistant_tools.validate_named_product_response(
+                named_product=named_product,
+                catalog=all_cat,
+                raw_reply=raw_reply,
+                raw_tts_text=raw_tts_text,
+                tool_payload=tool_call_payload,
+                is_english=is_english,
+            )
+            if was_corrected:
+                logger.info(f"[NamedProductGuard] Corrected mismatched LLM output to exact product '{named_product['name']}'")
 
         # Handle order_placed: clear conversation context if order was placed
         if tool_call_payload and tool_call_payload.action == "order_placed":
@@ -382,22 +1066,26 @@ async def chat_with_salesman(
                         ctx.shopping_requirements = ShoppingRequirements()
                     shopping_req = ctx.shopping_requirements
 
-                    # Track product IDs from search results
-                    if tool_call_payload.action == "filter_products" and tool_call_payload.products:
-                        product_ids = [p["id"] for p in tool_call_payload.products if "id" in p]
-                        shopping_req, _ = update_requirements(
-                            shopping_req, {"add_search_results": product_ids}
-                        )
-                        ctx.shopping_requirements = shopping_req
-
-                    # Track selected product from open_product
-                    elif tool_call_payload.action == "open_product" and tool_call_payload.product:
+                    # Track ONLY actually shown/highlighted product(s) so "aur dikhao" / "next"
+                    # rotates cleanly through unseen matching products on subsequent turns.
+                    if tool_call_payload.action in ("highlight_product", "open_product") and tool_call_payload.product:
                         pid = tool_call_payload.product.get("id")
                         if pid:
                             shopping_req, _ = update_requirements(
-                                shopping_req, {"selected_product_id": pid}
+                                shopping_req,
+                                {"add_search_results": [pid], "selected_product_id": pid},
                             )
                             ctx.shopping_requirements = shopping_req
+                    elif tool_call_payload.action == "filter_products" and tool_call_payload.products:
+                        product_ids = [p["id"] for p in tool_call_payload.products if "id" in p]
+                        shopping_req, _ = update_requirements(
+                            shopping_req, {"add_search_results": product_ids[:1]}
+                        )
+                        ctx.shopping_requirements = shopping_req
+                    elif tool_call_payload.action == "show_all_products":
+                        shopping_req.discussed_product_ids = []
+                        shopping_req.selected_product_id = None
+                        ctx.shopping_requirements = shopping_req
             except Exception as ctx_err:
                 logger.warning(f"[assistant] Shopping context update failed (non-blocking): {ctx_err}")
 
@@ -408,6 +1096,7 @@ async def chat_with_salesman(
                 content=raw_reply,
                 store_slug=clean_subdomain,
             )
+        latencies.mark("llm_ms")
 
     except Exception as exc:
         if req.session_id and asst_msg_id:
@@ -420,32 +1109,221 @@ async def chat_with_salesman(
                 )
             except Exception:
                 pass
-        raise
+        # Deterministic catalog rescue on valid transcripts instead of false "dobara boliye"
+        category = "LLM_PROVIDER_UNAVAILABLE"
+        fallback_reply, fallback_tts, rescue_payload = _deterministic_catalog_rescue(
+            db=db,
+            store_id=store_id,
+            store_slug=clean_subdomain,
+            user_message=req.message,
+            is_english=is_english,
+            session_id=req.session_id,
+            category_lock=active_category_lock,
+        )
+        if req.session_id and rescue_payload and rescue_payload.product:
+            try:
+                from app.services.shopping_context import update_requirements, ShoppingRequirements
+                ctx = conversation_context_service.get_context(req.session_id, clean_subdomain)
+                if ctx:
+                    if ctx.shopping_requirements is None:
+                        ctx.shopping_requirements = ShoppingRequirements()
+                    pid = rescue_payload.product.get("id")
+                    if pid:
+                        ctx.shopping_requirements, _ = update_requirements(
+                            ctx.shopping_requirements,
+                            {"add_search_results": [pid], "selected_product_id": pid},
+                        )
+            except Exception:
+                pass
+        logger.error(
+            "[AssistantError] stage=LLM store=%s session=%s detail=%s",
+            clean_subdomain,
+            req.session_id or "anon",
+            exc,
+        )
+        telemetry.log_event(
+            category,
+            correlation_id=correlation_id,
+            tenant=tenant_label,
+            detail=str(exc),
+        )
+        fallback_audio_url = None
+        if usage_decision == "FULL":
+            try:
+                fb_bytes, used_fb_voice = await tts_service.synthesize_with_voice_lock(
+                    fallback_tts,
+                    voice=voice,
+                    fallback_text=fallback_reply,
+                    session_id=req.session_id,
+                    language=req.language or "ur-PK",
+                )
+                if fb_bytes:
+                    _put_tts_cache((fallback_tts, used_fb_voice), fb_bytes)
+                    fallback_audio_url = (
+                        f"/api/assistant/public/tts?text={urllib.parse.quote(fallback_tts)}&voice={used_fb_voice}"
+                    )
+                    voice = used_fb_voice
+            except Exception as fb_tts_exc:
+                logger.error(
+                    "[AssistantError] stage=LLM_FALLBACK_TTS store=%s detail=%s",
+                    clean_subdomain,
+                    fb_tts_exc,
+                )
+        _log_turn_trace(
+            clean_subdomain=clean_subdomain,
+            session_id=req.session_id,
+            transcript=req.message,
+            intent=_infer_turn_intent(req.message, False, named_product, active_category_lock, rescue_payload),
+            category=active_category_lock,
+            tool_payload=rescue_payload,
+            state_before=state_before,
+            state_after=_snapshot_turn_state(req.session_id, clean_subdomain),
+        )
+        return SalesmanChatResponse(
+            reply=fallback_reply,
+            spoken_text=fallback_reply,
+            tts_text=fallback_tts,
+            voice=voice,
+            salesman_name=salesman_name,
+            suggested_action=None,
+            audio_url=fallback_audio_url,
+            tool_call=rescue_payload,
+            correlation_id=correlation_id,
+            error_category=category,
+            degraded_mode="text_only" if not fallback_audio_url else None,
+            metrics=latencies.to_dict(),
+        )
 
-    # ── TTS Pre-Warming ────────────────────────────────────────────────────
+    # ── Sentence-by-Sentence TTS Pre-Warming (first sentence immediate, rest async) ──
     spoken = groq_service.clean_for_speech(raw_reply)
-    encoded = urllib.parse.quote(spoken)
+    tts_text = groq_service.clean_for_speech(raw_tts_text) if raw_tts_text else (
+        spoken if is_english else roman_urdu_to_urdu_script(spoken)
+    )
+    if not is_english and tts_text and not has_urdu_script(tts_text):
+        tts_text = roman_urdu_to_urdu_script(tts_text)
 
-    cache_key = (spoken, voice)
-    if spoken and cache_key not in _TTS_AUDIO_CACHE:
+    tts_sentences = tts_service.split_sentences(tts_text) if tts_text else []
+    if not tts_sentences and tts_text:
+        tts_sentences = [tts_text]
+    spoken_sentences = tts_service.split_sentences(spoken) if spoken else []
+    if not spoken_sentences and spoken:
+        spoken_sentences = [spoken]
+
+    first_sentence = tts_sentences[0] if tts_sentences else ""
+    first_spoken = spoken_sentences[0] if spoken_sentences else spoken
+
+    tts_enabled = usage_decision == "FULL"
+    audio_bytes: bytes | None = None
+    used_voice = voice
+
+    cache_key = (first_sentence, voice)
+    if first_sentence and tts_enabled and cache_key in _TTS_AUDIO_CACHE:
+        audio_bytes = _TTS_AUDIO_CACHE[cache_key]
+        tts_service.set_locked_voice(req.session_id, voice, req.language or "ur-PK")
+    elif first_sentence and tts_enabled:
         try:
-            audio_bytes = await tts_service.synthesize_single_sentence(spoken, voice=voice)
+            llm_elapsed_s = float((latencies.to_dict() or {}).get("llm_ms") or 0) / 1000.0
+            tts_budget_s = max(1.2, min(2.4, 3.4 - llm_elapsed_s))
+            audio_bytes, used_voice = await tts_service.synthesize_with_voice_lock(
+                first_sentence,
+                voice=voice,
+                fallback_text=first_spoken,
+                per_voice_timeout=tts_budget_s,
+                session_id=req.session_id,
+                language=req.language or "ur-PK",
+            )
             if audio_bytes:
-                if len(_TTS_AUDIO_CACHE) >= 200:
-                    oldest_key = next(iter(_TTS_AUDIO_CACHE))
-                    del _TTS_AUDIO_CACHE[oldest_key]
-                _TTS_AUDIO_CACHE[cache_key] = audio_bytes
-        except Exception:
-            pass
+                _put_tts_cache((first_sentence, used_voice), audio_bytes)
+                if len(tts_sentences) > 1:
+                    try:
+                        asyncio.create_task(
+                            _prewarm_remaining_sentences(
+                                tts_sentences[1:],
+                                spoken_sentences[1:],
+                                used_voice,
+                                req.session_id,
+                                req.language or "ur-PK",
+                            )
+                        )
+                    except Exception:
+                        pass
+            else:
+                logger.error(
+                    "[AssistantError] stage=TTS store=%s session=%s voice=%s reason=empty_audio",
+                    clean_subdomain,
+                    req.session_id or "anon",
+                    voice,
+                )
+        except Exception as tts_exc:
+            logger.error(
+                "[AssistantError] stage=TTS store=%s session=%s voice=%s detail=%s",
+                clean_subdomain,
+                req.session_id or "anon",
+                voice,
+                tts_exc,
+            )
+            telemetry.log_event(
+                "TTS_GENERATION_FAILED",
+                correlation_id=correlation_id,
+                tenant=tenant_label,
+                detail=str(tts_exc),
+            )
+    latencies.mark("tts_ms")
 
-    audio_url = f"/api/assistant/public/tts?text={encoded}&voice={voice}" if spoken else None
+    # Audio URLs are emitted ONLY when first-sentence synthesis succeeded
+    audio_urls = (
+        [
+            f"/api/assistant/public/tts?text={urllib.parse.quote(sent)}&voice={used_voice}"
+            for sent in tts_sentences
+        ]
+        if first_sentence and audio_bytes else None
+    )
+    audio_url = audio_urls[0] if audio_urls else None
+
+    metrics_dict = latencies.to_dict()
+    _log_turn_trace(
+        clean_subdomain=clean_subdomain,
+        session_id=req.session_id,
+        transcript=req.message,
+        intent=_infer_turn_intent(req.message, handled_booking, named_product, active_category_lock, tool_call_payload),
+        category=active_category_lock,
+        tool_payload=tool_call_payload,
+        state_before=state_before,
+        state_after=_snapshot_turn_state(req.session_id, clean_subdomain),
+    )
+    logger.info(
+        "[AssistantLatency] store=%s session=%s voice=%s sentences=%d metrics=%s",
+        clean_subdomain,
+        req.session_id or "anon",
+        used_voice,
+        len(tts_sentences),
+        metrics_dict,
+    )
+    telemetry.log_event(
+        "SALESMAN_CHAT_COMPLETED",
+        correlation_id=correlation_id,
+        tenant=tenant_label,
+        session=req.session_id,
+        message_preview=req.message,
+        degraded_mode=None if tts_enabled and audio_url else "text_only",
+        metrics=metrics_dict,
+    )
 
     return SalesmanChatResponse(
         reply=raw_reply,
         spoken_text=spoken,
-        suggested_action=None,
+        tts_text=tts_text,
+        voice=used_voice,
+        salesman_name=salesman_name,
+        suggested_action="enter_shopping" if newly_detected_name else None,
         audio_url=audio_url,
+        audio_urls=audio_urls,
+        customer_name=detected_customer_name,
         tool_call=tool_call_payload,
+        correlation_id=correlation_id,
+        error_category=None,
+        degraded_mode=None if audio_url else "text_only",
+        metrics=metrics_dict,
     )
 
 

@@ -56,16 +56,28 @@ def _is_explicit_approval(text: str) -> bool:
     Rejects: "okay", "theek hai", "accha", "continue", "looks good", "fine".
     """
     clean = text.strip().lower()
-    # Check exact phrases
+    if clean in {"okay", "ok", "theek hai", "thik hai", "accha", "acha", "continue", "looks good", "fine"}:
+        return False
     for phrase in EXPLICIT_APPROVAL_PHRASES:
         if phrase in clean:
             return True
-    # Standalone "confirm" or "haan" at word boundary
     if re.search(r"\bconfirm\b", clean):
         return True
-    if re.search(r"\bhaan\b", clean) and re.search(r"\border\b|\bplace\b|\blagao\b|\bkaro\b", clean):
+    if re.fullmatch(r"(?:yes|yes\s+please|haan|ji\s+haan|haan\s+ji|bilkul)(?:\s+(?:kar\s*do|confirm|order|lagao))?", clean):
+        return True
+    if re.search(r"\bhaan\b", clean) and re.search(r"\border\b|\bplace\b|\blagao\b|\bkaro\b|\bkar\s*do\b", clean):
         return True
     return False
+
+
+def build_submission_key(session_id: str, approval_version: int, review_version: int) -> str:
+    """
+    Idempotency identity for ONE approved order submission.
+    Bound to session + approved review version, so the same approved order
+    can never be submitted twice while a materially different review
+    (new version) always requires fresh approval.
+    """
+    return f"order:{session_id}:{approval_version}:{review_version}"
 
 
 class OrderCollectionState(str, Enum):
@@ -123,6 +135,8 @@ class OrderCollectionSession:
     delivery_address: Optional[str] = None
     # Computed order financials (set when ORDER_REVIEW_READY)
     product_subtotal: float = 0.0
+    discount_percent: float = 0.0
+    discount_amount: float = 0.0
     delivery_charge: float = 0.0
     total_amount: float = 0.0
     # Approval tracking
@@ -131,6 +145,7 @@ class OrderCollectionSession:
     approval_timestamp: Optional[float] = None
     # Idempotency
     submission_idempotency_key: Optional[str] = None
+    skip_email: bool = False
     # Set after successful submission
     order_id: Optional[str] = None
     submission_error: Optional[str] = None
@@ -170,6 +185,7 @@ class VoiceOrderService:
         store_slug: str,
         cart_items: List[Dict[str, Any]],
         language: str = "ur-PK",
+        skip_email: bool = False,
     ) -> Dict[str, Any]:
         """
         Begins or resets an order collection session.
@@ -190,6 +206,8 @@ class VoiceOrderService:
             store_slug=store_slug,
             cart_items=cart_items,
             state=OrderCollectionState.COLLECTING_NAME,
+            customer_email="guest@merchantbazaar.com" if skip_email else None,
+            skip_email=skip_email,
         )
         self._sessions[session_id] = session
 
@@ -237,6 +255,16 @@ class VoiceOrderService:
             if not valid:
                 return {"valid": False, "error": error, "retry_prompt": prompts["name"]}
             session.customer_name = value
+            if session.skip_email:
+                if not session.customer_email:
+                    session.customer_email = "guest@merchantbazaar.com"
+                session.state = OrderCollectionState.COLLECTING_PHONE
+                return {
+                    "valid": True, "field_stored": "name", "next_field": "phone",
+                    "prompt": prompts["phone"],
+                    "prompt_urdu": _PROMPTS_URDU["phone"],
+                    "prompt_english": _PROMPTS_ENGLISH["phone"],
+                }
             session.state = OrderCollectionState.COLLECTING_EMAIL
             return {
                 "valid": True, "field_stored": "name", "next_field": "email",
@@ -452,12 +480,18 @@ class VoiceOrderService:
             "customer_name": session.customer_name,
             "customer_email": session.customer_email,
             "customer_phone_masked": masked_phone,
+            # Raw phone is required by the checkout voice pre-fill bridge.
+            # It is the customer's own spoken value returned to the same
+            # browser session — masked form is used for widget display.
+            "customer_phone_raw": session.customer_phone,
             "delivery_address": session.delivery_address,
             # Items
             "cart_items": session.cart_items,
             "line_items": line_items,
             # Financials (authoritative from _compute_order_totals)
             "product_subtotal": session.product_subtotal,
+            "discount_percent": session.discount_percent,
+            "discount_amount": session.discount_amount,
             "delivery_charge": session.delivery_charge,
             "delivery_note": COD_DELIVERY_NOTE,
             "total_amount": session.total_amount,
@@ -556,9 +590,13 @@ class VoiceOrderService:
             customer_phone=session.customer_phone,
             delivery_address=session.delivery_address,
             items=order_items,
+            discount_percent=session.discount_percent,
         )
 
         session.state = OrderCollectionState.SUBMISSION_PENDING
+        session.submission_idempotency_key = build_submission_key(
+            session_id, session.approval_version or 0, session.order_review_version
+        )
         try:
             result = create_public_order(db, subdomain, order_data)
             order_id_str = str(result.id)
@@ -612,6 +650,17 @@ class VoiceOrderService:
 
     # ── Internal ───────────────────────────────────────────────────────────
 
+    def apply_discount(self, session_id: str, validated_percent: float) -> Optional[Dict[str, Any]]:
+        """Applies a server-validated discount percentage and invalidates any prior approval."""
+        session = self._sessions.get(session_id)
+        if not session:
+            return None
+        session.discount_percent = max(0.0, float(validated_percent or 0.0))
+        self._compute_order_totals(session)
+        session.invalidate_approval()
+        session.touch()
+        return self.get_full_summary(session_id)
+
     def _compute_order_totals(self, session: OrderCollectionSession) -> None:
         """
         Computes order financials from cart items.
@@ -625,8 +674,10 @@ class VoiceOrderService:
             for item in session.cart_items
         )
         session.product_subtotal = round(subtotal, 2)
+        disc_pct = max(0.0, float(getattr(session, "discount_percent", 0.0) or 0.0))
+        session.discount_amount = round(session.product_subtotal * (disc_pct / 100.0), 2)
         session.delivery_charge = COD_DELIVERY_CHARGE
-        session.total_amount = round(session.product_subtotal + session.delivery_charge, 2)
+        session.total_amount = round(max(0.0, session.product_subtotal - session.discount_amount + session.delivery_charge), 2)
 
     # ── Field Validators ───────────────────────────────────────────────────
 

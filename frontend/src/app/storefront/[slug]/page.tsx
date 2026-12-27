@@ -6,7 +6,7 @@ import { useParams, useRouter } from "next/navigation";
 import { CartProvider, useCart } from "@/context/CartContext";
 import CartDrawer from "@/components/storefront/CartDrawer";
 import ProductQuickView from "@/components/storefront/ProductQuickView";
-import SalesmanWidget from "@/components/assistant/SalesmanWidget";
+import AISalesmanExperience from "@/components/salesman/AISalesmanExperience";
 import Preloader from "@/components/common/Preloader";
 import api from "@/lib/api";
 
@@ -71,26 +71,94 @@ function StorefrontContent({ slug }: { slug: string }) {
   const [isCartOpen, setIsCartOpen] = useState(false);
   const [quickViewProduct, setQuickViewProduct] = useState<Product | null>(null);
 
-  // ── Voice Navigation State ───────────────────────────────────────────────
+  // â”€â”€ Voice Navigation State â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   // Tracks which product card is currently highlighted by the AI salesman.
   // Uses product ID (not position) for stability across re-renders.
   const [highlightedProductId, setHighlightedProductId] = useState<string | null>(null);
+  const [failedImageIds, setFailedImageIds] = useState<Record<string, boolean>>({});
+  const allProductsRef = useRef<Product[]>([]);
+  const [allProductsCount, setAllProductsCount] = useState<number>(0);
   // Deduplication ref: prevents the same action firing twice within 2 seconds
   const lastActionRef = useRef<{ key: string; ts: number } | null>(null);
   // Ref to the product grid container for scroll-to-product operations
   const productGridRef = useRef<HTMLDivElement | null>(null);
+  const scrollAnimRef = useRef<number | null>(null);
+
+  const smoothScrollToElement = useCallback((el: Element | null, productName?: string) => {
+    if (!el || typeof window === "undefined") return;
+    const isNarrow = window.innerWidth <= 900;
+    const safeTop = 88;
+    const rect = el.getBoundingClientRect();
+
+    // Measure live assistant panel / bottom-sheet bounds so card NEVER sits covered underneath
+    const panelEl = document.querySelector('[data-testid="assistant-panel"]') as HTMLElement | null;
+    const panelRect = panelEl ? panelEl.getBoundingClientRect() : null;
+    const panelCoversHoriz = Boolean(
+      panelRect &&
+        (isNarrow ||
+          (rect.right > panelRect.left - 8 && rect.left < panelRect.right + 8))
+    );
+    const dynamicSafeBottom = panelRect && panelCoversHoriz
+      ? Math.max(isNarrow ? 235 : 220, Math.ceil(window.innerHeight - panelRect.top + 20))
+      : (isNarrow ? 90 : 32);
+
+    // No scroll if product card is already completely visible and clear of panel
+    if (rect.top >= safeTop && rect.bottom <= window.innerHeight - dynamicSafeBottom) {
+      return;
+    }
+
+    // One scroll at a time: cancel any in-flight animation
+    if (scrollAnimRef.current !== null) {
+      window.cancelAnimationFrame(scrollAnimRef.current);
+      scrollAnimRef.current = null;
+    }
+
+    const startY = window.scrollY;
+    const availableH = Math.max(160, window.innerHeight - safeTop - dynamicSafeBottom);
+    const desiredTop = safeTop + Math.max(0, (availableH - rect.height) / 2);
+    const rawTargetY = startY + rect.top - desiredTop;
+    const maxScrollY = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+    const targetY = Math.max(0, Math.min(maxScrollY, rawTargetY));
+    const delta = targetY - startY;
+
+    // If even scrolling to max still leaves card covered by desktop corner panel, temporarily collapse panel to icon
+    if (panelRect && panelCoversHoriz && rect.top + (startY - targetY) + rect.height > panelRect.top - 10) {
+      try {
+        window.dispatchEvent(new CustomEvent("salesman:collapse_for_card"));
+      } catch {}
+    }
+
+    if (Math.abs(delta) < 6) return;
+
+    // Synchronized duration 900..1200ms scaling gently with product name length
+    const durationMs = Math.min(1200, Math.max(900, 880 + ((productName || "").length * 14)));
+    const startTime = performance.now();
+
+    const step = (now: number) => {
+      const elapsed = now - startTime;
+      const t = Math.min(1, elapsed / durationMs);
+      const eased = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+      window.scrollTo(0, startY + delta * eased);
+      if (t < 1) {
+        scrollAnimRef.current = window.requestAnimationFrame(step);
+      } else {
+        scrollAnimRef.current = null;
+      }
+    };
+    scrollAnimRef.current = window.requestAnimationFrame(step);
+  }, []);
 
   useEffect(() => {
     loadStorefront();
   }, [slug]);
 
-  // ── Voice Navigation Action Bridge ──────────────────────────────────────
+  // â”€â”€ Voice Navigation Action Bridge â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   // Listens for structured actions dispatched by useVoiceSalesman.ts after
   // the backend returns a tool_call in SalesmanChatResponse.
   //
   // Security contract:
   //   - store_id is NEVER read from the action payload.
-  //   - product IDs from the backend payload are used directly — they were
+  //   - product IDs from the backend payload are used directly â€” they were
   //     already validated against store_id on the server before being sent.
   //   - No arbitrary JS, DOM selectors, or external URLs are accepted.
   //   - All cart mutations go through CartContext.addItem (existing logic).
@@ -101,30 +169,63 @@ function StorefrontContent({ slug }: { slug: string }) {
       const action = (event as CustomEvent).detail;
       if (!action?.action) return;
 
-      // ── Idempotency guard ─────────────────────────────────────────────
+      // â”€â”€ Idempotency guard â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
       const actionKey = `${action.action}:${action.product?.id ?? action.products?.length ?? action.cart_item?.product_id ?? action.order_id ?? ""}`;
       const now = Date.now();
       if (lastActionRef.current?.key === actionKey && now - lastActionRef.current.ts < 2000) {
-        return; // Duplicate action within 2s — ignore
+        return; // Duplicate action within 2s â€” ignore
       }
       lastActionRef.current = { key: actionKey, ts: now };
 
-      // ── Action Dispatcher ─────────────────────────────────────────────
+      // â”€â”€ Action Dispatcher â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
       switch (action.action) {
 
-        // Filter products: update the product grid with AI-search results.
-        // These products were already fetched + validated server-side.
+        // Filter products: ONLY narrow grid when explicit_filter === true;
+        // otherwise keep full catalog visible and highlight + scroll to target card.
         case "filter_products": {
           if (Array.isArray(action.products)) {
-            setProducts(action.products as Product[]);
-            // Clear category highlight since AI applied its own filters
-            setSelectedCategory("");
-            setHighlightedProductId(null);
-            // Scroll to product grid smoothly
-            setTimeout(() => {
-              productGridRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
-            }, 150);
+            if (action.explicit_filter === true) {
+              setProducts(action.products as Product[]);
+              setSelectedCategory("");
+            } else if (allProductsRef.current.length > 0) {
+              setProducts(allProductsRef.current);
+              setSelectedCategory("");
+            } else {
+              setProducts(action.products as Product[]);
+            }
+            const targetProduct =
+              (action.product as Product | undefined) ??
+              (action.products[0] as Product | undefined);
+            const targetId = targetProduct?.id ?? null;
+            setHighlightedProductId(targetId);
+            if (action.open_product === true && targetProduct?.id) {
+              setQuickViewProduct(targetProduct);
+            }
+            if (!action.deferScroll) {
+              window.requestAnimationFrame(() => {
+                const cardEl = targetId
+                  ? document.querySelector(`[data-product-id="${targetId}"]`)
+                  : null;
+                smoothScrollToElement(cardEl || productGridRef.current, targetProduct?.name);
+              });
+            }
           }
+          break;
+        }
+
+        // Reset filters / highlights and show ALL store products ("saari cheezein dikhao")
+        case "show_all_products": {
+          setQuickViewProduct(null);
+          setSelectedCategory("");
+          setHighlightedProductId(null);
+          if (allProductsRef.current.length > 0) {
+            setProducts(allProductsRef.current);
+          } else if (Array.isArray(action.products)) {
+            setProducts(action.products as Product[]);
+          }
+          window.requestAnimationFrame(() => {
+            smoothScrollToElement(productGridRef.current, "");
+          });
           break;
         }
 
@@ -135,6 +236,14 @@ function StorefrontContent({ slug }: { slug: string }) {
           if (p?.id) {
             setQuickViewProduct(p);
             setHighlightedProductId(p.id);
+            if (!action.deferScroll) {
+              window.requestAnimationFrame(() => {
+                smoothScrollToElement(
+                  document.querySelector(`[data-product-id="${p.id}"]`),
+                  p.name
+                );
+              });
+            }
           }
           break;
         }
@@ -177,7 +286,7 @@ function StorefrontContent({ slug }: { slug: string }) {
         // order_id comes from voice_order_service.confirm_and_submit().
         case "order_placed": {
           if (action.order_id) {
-            // Clear cart — order was placed
+            // Clear cart â€” order was placed
             // (CartContext.clearCart called by checkout page, but do it here too for voice flow)
             setIsCartOpen(false);
             router.push(`/storefront/${slug}/order-confirmed?orderId=${action.order_id}`);
@@ -185,36 +294,84 @@ function StorefrontContent({ slug }: { slug: string }) {
           break;
         }
 
-        // Highlight a specific product card — scroll it into view and add
-        // a temporary visual indicator.
+        // Highlight a specific product card inside the full catalog grid
+        // and keep all other products visible.
         case "highlight_product": {
-          const targetId = action.product?.id;
+          const targetId = action.product?.id ?? action.products?.[0]?.id;
+          if (allProductsRef.current.length > 0) {
+            setProducts(allProductsRef.current);
+            setSelectedCategory("");
+          }
           if (targetId) {
             setHighlightedProductId(targetId);
-            setTimeout(() => {
-              const el = document.querySelector(`[data-product-id="${targetId}"]`);
-              if (el) {
-                el.scrollIntoView({ behavior: "smooth", block: "center" });
-              }
-            }, 100);
-            // Auto-remove highlight after 5 seconds
-            setTimeout(() => setHighlightedProductId(null), 5000);
+            if (!action.deferScroll) {
+              window.requestAnimationFrame(() => {
+                const el = document.querySelector(`[data-product-id="${targetId}"]`);
+                smoothScrollToElement(
+                  el || productGridRef.current,
+                  action.product?.name ?? action.products?.[0]?.name
+                );
+              });
+            }
           }
           break;
         }
 
-        // collect_order_info, confirm_order, get_policy:
-        // These are handled entirely inside SalesmanWidget UI — no storefront
-        // state changes needed.
+        // Booking / order collection may include a freshly validated cart_item -> add immediately to CartContext!
+        case "collect_order_info": {
+          const item = action.cart_item;
+          if (item?.product_id && item?.price != null) {
+            addItem({
+              product_id: item.product_id,
+              product_name: item.product_name || "",
+              image_url: item.image_url || null,
+              base_price: item.base_price ?? item.price,
+              price: item.price,
+              quantity: item.quantity ?? 1,
+              variant_id: item.variant_id,
+              variant_info: item.variant_info,
+              available_variants: item.available_variants,
+            });
+            setIsCartOpen(true);
+          }
+          break;
+        }
+
+        // other UI actions handled inside AssistantPanel overlays
         default:
           break;
       }
     };
 
+    const handleCancelActions = () => {
+      if (scrollAnimRef.current !== null) {
+        window.cancelAnimationFrame(scrollAnimRef.current);
+        scrollAnimRef.current = null;
+      }
+    };
+
+    const handleSpeakScroll = (event: Event) => {
+      const detail = (event as CustomEvent).detail as { productId?: string; productName?: string } | undefined;
+      if (!detail?.productId) return;
+      window.requestAnimationFrame(() => {
+        const el = document.querySelector(`[data-product-id="${detail.productId}"]`);
+        smoothScrollToElement(el || productGridRef.current, detail.productName);
+      });
+    };
+
     window.addEventListener("salesman:action", handleSalesmanAction);
-    return () => window.removeEventListener("salesman:action", handleSalesmanAction);
-  }, [slug, addItem, router]);
-  // Note: addItem and router are stable references — no infinite loop risk.
+    window.addEventListener("salesman:speak_scroll", handleSpeakScroll);
+    window.addEventListener("salesman:cancel_actions", handleCancelActions);
+    return () => {
+      window.removeEventListener("salesman:action", handleSalesmanAction);
+      window.removeEventListener("salesman:speak_scroll", handleSpeakScroll);
+      window.removeEventListener("salesman:cancel_actions", handleCancelActions);
+      if (scrollAnimRef.current !== null) {
+        window.cancelAnimationFrame(scrollAnimRef.current);
+      }
+    };
+  }, [slug, addItem, router, smoothScrollToElement]);
+  // Note: addItem and router are stable references â€” no infinite loop risk.
 
   const loadStorefront = async () => {
     try {
@@ -233,6 +390,8 @@ function StorefrontContent({ slug }: { slug: string }) {
 
       setCategories(catsRes.data);
       setProducts(prodsRes.data);
+      allProductsRef.current = prodsRes.data;
+      setAllProductsCount(Array.isArray(prodsRes.data) ? prodsRes.data.length : 0);
     } catch (err: any) {
       if (err.response?.status === 404) {
         setNotFound(true);
@@ -308,7 +467,7 @@ function StorefrontContent({ slug }: { slug: string }) {
 
   return (
     <div style={{ minHeight: "100vh", backgroundColor: "#f8faf9", fontFamily: "var(--font-geist-sans), sans-serif" }}>
-      {/* ── Store Navigation Bar ────────────────────────────────────────── */}
+      {/* â”€â”€ Store Navigation Bar â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */}
       <header style={{
         backgroundColor: "#ffffff",
         borderBottom: "1px solid #e5e7eb",
@@ -388,7 +547,7 @@ function StorefrontContent({ slug }: { slug: string }) {
         </div>
       </header>
 
-      {/* ── Hero Banner ───────────────────────────────────────────────── */}
+      {/* â”€â”€ Hero Banner â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */}
       {(() => {
         const banner = store.settings?.hero_banner_url || (store.settings?.hero_images && store.settings.hero_images[0]);
         const title = store.settings?.hero_title || store.settings?.hero_heading || `Welcome to ${store.name}`;
@@ -421,13 +580,16 @@ function StorefrontContent({ slug }: { slug: string }) {
         );
       })()}
 
-      {/* ── Main Catalog Section ──────────────────────────────────────── */}
-      <main style={{ maxWidth: "1200px", margin: "2rem auto", padding: "0 1.5rem" }}>
-        {/* Category Filter Pills */}
-        {categories.length > 0 && (
+      {/* Main Catalog Section — generous bottom clearance keeps even bottom-row cards above panels */}
+      <main style={{ maxWidth: "1200px", margin: "2rem auto", padding: "0 1.5rem 380px 1.5rem" }}>
+        {/* Category Filter Pills & Show All Reset */}
+        {(categories.length > 0 || products.length < allProductsCount || highlightedProductId) && (
           <div style={{ display: "flex", gap: "0.5rem", overflowX: "auto", paddingBottom: "1rem", marginBottom: "1.5rem" }}>
             <button
-              onClick={() => handleFilterByCategory("")}
+              onClick={() => {
+                setHighlightedProductId(null);
+                handleFilterByCategory("");
+              }}
               style={{
                 padding: "0.45rem 1rem",
                 borderRadius: "9999px",
@@ -440,7 +602,7 @@ function StorefrontContent({ slug }: { slug: string }) {
                 whiteSpace: "nowrap"
               }}
             >
-              All Products ({products.length})
+              All Products ({allProductsCount || products.length})
             </button>
             {categories.map((c) => (
               <button
@@ -499,15 +661,16 @@ function StorefrontContent({ slug }: { slug: string }) {
                   style={{
                     backgroundColor: "#ffffff",
                     borderRadius: "14px",
-                    border: isHighlighted ? "2px solid #1a5c38" : "1px solid #e5e7eb",
+                    border: isHighlighted ? "2px solid rgba(26,92,56,0.65)" : "1px solid #e5e7eb",
                     overflow: "hidden",
                     display: "flex",
                     flexDirection: "column",
                     boxShadow: isHighlighted
-                      ? "0 0 0 3px rgba(26,92,56,0.18), 0 4px 16px rgba(26,92,56,0.12)"
+                      ? "0 0 0 4px rgba(26,92,56,0.12), 0 6px 20px rgba(26,92,56,0.10)"
                       : "0 1px 3px rgba(0,0,0,0.05)",
-                    transition: "transform 0.15s ease, box-shadow 0.15s ease, border-color 0.2s ease",
+                    transition: "box-shadow 0.45s ease, border-color 0.45s ease",
                     position: "relative",
+                    scrollMarginBottom: "260px",
                   }}
                 >
                   {/* Thumbnail */}
@@ -524,18 +687,33 @@ function StorefrontContent({ slug }: { slug: string }) {
                       justifyContent: "center"
                     }}
                   >
-                    {prod.images?.[0]?.image_url ? (
+                    {prod.images?.[0]?.image_url && !failedImageIds[prod.id] ? (
                       <img
                         src={prod.images[0].image_url}
                         alt={prod.name}
+                        onError={() =>
+                          setFailedImageIds((prev) => ({ ...prev, [prod.id]: true }))
+                        }
                         style={{ width: "100%", height: "100%", objectFit: "cover" }}
                       />
                     ) : (
-                      <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="#9ca3af" strokeWidth="1.5">
-                        <rect x="3" y="3" width="18" height="18" rx="2" />
-                        <circle cx="8.5" cy="8.5" r="1.5" />
-                        <polyline points="21 15 16 10 5 21" />
-                      </svg>
+                      <div
+                        aria-label={`${prod.name} initial placeholder`}
+                        style={{
+                          width: "72px",
+                          height: "72px",
+                          borderRadius: "9999px",
+                          backgroundColor: `${primaryColor}18`,
+                          color: primaryColor,
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "center",
+                          fontSize: "1.75rem",
+                          fontWeight: 800,
+                        }}
+                      >
+                        {(prod.name || "P").trim().charAt(0).toUpperCase()}
+                      </div>
                     )}
 
                     {prod.category_name && (
@@ -573,7 +751,7 @@ function StorefrontContent({ slug }: { slug: string }) {
                         marginBottom: "0.5rem",
                         width: "fit-content",
                       }}>
-                        ✦ AI Recommended
+                        {"\u2726 AI Recommended"}
                       </div>
                     )}
                     <h3
@@ -612,22 +790,30 @@ function StorefrontContent({ slug }: { slug: string }) {
                         PKR {numericPrice.toLocaleString()}
                       </span>
 
-                      <button
-                        onClick={() => handleQuickAdd(prod)}
-                        style={{
-                          backgroundColor: primaryColor,
-                          color: "#ffffff",
-                          border: "none",
-                          padding: "0.45rem 0.9rem",
-                          borderRadius: "8px",
-                          fontWeight: 700,
-                          fontSize: "0.825rem",
-                          cursor: "pointer",
-                          boxShadow: "0 1px 2px rgba(0,0,0,0.1)"
-                        }}
-                      >
-                        + Add to Cart
-                      </button>
+                      {(() => {
+                        const isOutOfStock = Number(prod.stock_quantity ?? 0) <= 0;
+                        return (
+                          <button
+                            disabled={isOutOfStock}
+                            onClick={() => {
+                              if (!isOutOfStock) handleQuickAdd(prod);
+                            }}
+                            style={{
+                              backgroundColor: isOutOfStock ? "#e5e7eb" : primaryColor,
+                              color: isOutOfStock ? "#6b7280" : "#ffffff",
+                              border: "none",
+                              padding: "0.45rem 0.9rem",
+                              borderRadius: "8px",
+                              fontWeight: 700,
+                              fontSize: "0.825rem",
+                              cursor: isOutOfStock ? "not-allowed" : "pointer",
+                              boxShadow: isOutOfStock ? "none" : "0 1px 2px rgba(0,0,0,0.1)"
+                            }}
+                          >
+                            {isOutOfStock ? "Out of Stock" : "+ Add to Cart"}
+                          </button>
+                        );
+                      })()}
                     </div>
                   </div>
                 </div>
@@ -637,7 +823,7 @@ function StorefrontContent({ slug }: { slug: string }) {
         )}
       </main>
 
-      {/* ── Footer ────────────────────────────────────────────────────── */}
+      {/* â”€â”€ Footer â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */}
       <footer style={{
         marginTop: "4rem",
         borderTop: "1px solid #e5e7eb",
@@ -668,7 +854,7 @@ function StorefrontContent({ slug }: { slug: string }) {
         onAddToCartSuccess={() => setIsCartOpen(true)}
       />
 
-      <SalesmanWidget subdomain={slug} storeName={store.name} primaryColor={primaryColor} />
+      <AISalesmanExperience subdomain={slug} storeName={store.name} primaryColor={primaryColor} />
     </div>
   );
 }

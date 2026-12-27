@@ -56,19 +56,26 @@ SIDE_TALK_CUES = [
     r"\bmama\b", r"\bammi\b", r"\babbu\b", r"\bpapa\b", r"\bphone uthao\b", r"\bphone karo\b",
     r"\bchai\b", r"\bpani\b", r"\bkhana\b", r"\bgate band\b", r"\bdoor band\b", r"\btv band\b",
     r"\boffice jana\b", r"\bmeeting hai\b", r"\byaar dekh\b", r"\byaar sun\b", r"\bunko bolo\b",
-    r"\busko bolo\b", r"\bgari nikalo\b", r"\bbahar chalo\b", r"\broti\b", r"\bnashta\b"
+    r"\busko bolo\b", r"\bgari nikalo\b", r"\bbahar chalo\b", r"\broti\b", r"\bnashta\b",
+    r"\btum batao\b", r"\baap dekho\b", r"\bammi ko\b", r"\bbhai ko\b", r"\bcall par hoon\b",
+    r"\bcall aa rahi\b", r"\bphone aa raha\b", r"\bpooch ke batata\b", r"\bpooch kar batata\b",
+    r"چائے", r"امی", r"ابو", r"فون آ رہا", r"کال پر ہوں",
 ]
 
-# Hold / Stop / Interruption Commands (Customer telling AI to stop talking, wait, or be silent)
+# Hold / Stop / Interruption Commands (Meaning-based patterns: Roman Urdu, English, Urdu script)
 HOLD_COMMANDS = [
-    r"\bwait\b", r"\bruko\b", r"\bruk jao\b", r"\brukna\b", r"\bthehro\b",
-    r"\bstop\b", r"\bpause\b", r"\bchup\b", r"\bchup raho\b", r"\bchup ho jao\b",
+    r"\bwait\b", r"\bruko\b", r"\bruk\s*jao\b", r"\brukna\b", r"\bthehro\b",
+    r"\bstop\b", r"\bpause\b", r"\bchup\b", r"\bchup\s*raho\b", r"\bchup\s*ho\s*jao\b",
     r"\bshutup\b", r"\bquiet\b", r"\bsilence\b",
-    r"\bek minute\b", r"\baik minute\b", r"\bek second\b", r"\baik second\b",
-    r"\bhold on\b", r"\bjust a minute\b", r"\bjust a second\b",
-    r"\bbas\b", r"\bbas karo\b", r"\bsuno ruko\b", r"\bkuch mat bolo\b",
-    r"\bnot you\b", r"\baap se nahi\b", r"\bap se nahi\b", r"\baapse nahi\b",
-    r"\bnot talking to you\b"
+    r"\bek\s*minute\b", r"\baik\s*minute\b", r"\bek\s*second\b", r"\baik\s*second\b",
+    r"\bhold\s*on\b", r"\bjust\s*a\s*minute\b", r"\bjust\s*a\s*second\b",
+    r"\bbas\b", r"\bbas\s*karo\b", r"\bsuno\s*ruko\b", r"\bkuch\s*mat\s*bolo\b",
+    r"\bnot\s*you\b", r"\baap\s*se\s*nahi\b", r"\bap\s*se\s*nahi\b", r"\baapse\s*nahi\b",
+    r"\btum\s*se\s*baat\s*nahi\b", r"\baap\s*se\s*baat\s*nahi\b",
+    r"\bnot\s*talking\s*to\s*you\b", r"\babhi\s*nahi\b", r"\bbaad\s*mein\b",
+    r"\bmain\s*baat\s*karta\s*hoon\b", r"\bmain\s*baat\s*kar\s*raha\b", r"\bthori\s*der\b",
+    r"\blet\s*me\s*talk\b", r"\bhang\s*on\b",
+    r"رکو", r"رک\s*جاؤ", r"ایک\s*منٹ", r"چپ", r"ابھی\s*نہیں", r"بعد\s*میں", r"آپ\s*سے\s*نہیں",
 ]
 
 # Trailing Incomplete Conjunctions (Thinking pauses)

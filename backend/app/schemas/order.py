@@ -32,6 +32,7 @@ class OrderCreate(BaseModel):
     customer_phone: str = Field(..., min_length=7, max_length=30)
     delivery_address: str = Field(..., min_length=5)
     items: List[OrderItemCreate] = Field(..., min_length=1, description="Order must contain at least 1 item")
+    discount_percent: Optional[float] = Field(0.0, ge=0, le=100, description="Optional store-validated discount %")
 
 
 class OrderStatusUpdate(BaseModel):

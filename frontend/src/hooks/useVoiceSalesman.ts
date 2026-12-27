@@ -3,30 +3,81 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import api from "@/lib/api";
 import { assistantWebSocket, TTSAudioChunk } from "@/services/assistantWebSocket";
+import {
+  createVoiceTransport,
+  getConfiguredVoiceMode,
+  VoiceTransport,
+} from "@/services/voiceTransport";
+import {
+  extractCustomerName,
+  formatSalesmanName,
+  isSemanticStopCommand,
+  isWakeOrResumeCommand,
+} from "@/components/salesman/salesmanState";
 
 interface ChatMessage {
-  role: "user" | "assistant";
+  role: "user" | "assistant" | "system";
   content: string;
 }
 
-// Regular expression to detect customer hold / stop / silence commands in Urdu, Roman Urdu & English
-const HOLD_WORDS_REGEX =
-  /\b(wait|ruko|ruk\s*jao|rukna|thehro|stop|pause|chup|chup\s*raho|chup\s*ho\s*jao|shutup|quiet|silence|ek\s*minute|aik\s*minute|ek\s*second|aik\s*second|hold\s*on|just\s*a\s*minute|just\s*a\s*second|bas|bas\s*karo|suno\s*ruko|kuch\s*mat\s*bolo|aapse\s*nahi|aap\s*se\s*nahi)\b/i;
+// Cart persistence key — must stay in sync with CartContext.tsx
+const CART_KEY_PREFIX = "mb_cart";
 
-export function isHoldOrStopCommand(text: string): boolean {
-  if (!text) return false;
-  return HOLD_WORDS_REGEX.test(text.trim());
+// Builds the server-side cart snapshot for the AI Salesman order pipeline.
+// The backend reads this "CART:" system message (never sent to the LLM) to
+// snapshot authoritative cart items when voice order collection begins.
+function buildCartSnapshot(subdomain: string): Array<{
+  product_id: string;
+  variant_id: string | null;
+  quantity: number;
+  product_name: string;
+  price: number;
+  variant_info: string | null;
+}> {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = localStorage.getItem(`${CART_KEY_PREFIX}_${subdomain}`);
+    if (!raw) return [];
+    const items = JSON.parse(raw);
+    if (!Array.isArray(items)) return [];
+    return items
+      .filter((i: any) => i && i.product_id && typeof i.price === "number")
+      .map((i: any) => ({
+        product_id: String(i.product_id),
+        variant_id: i.variant_id ? String(i.variant_id) : null,
+        quantity: Math.max(1, Number(i.quantity) || 1),
+        product_name: String(i.product_name || ""),
+        price: Number(i.price) || 0,
+        variant_info: i.variant_info ? String(i.variant_info) : null,
+      }));
+  } catch {
+    return [];
+  }
 }
 
-export function useVoiceSalesman(subdomain: string) {
+export function isHoldOrStopCommand(text: string): boolean {
+  return isSemanticStopCommand(text);
+}
+
+export interface UseVoiceSalesmanOptions {
+  preferredVoices?: { urdu: string; english: string } | null;
+  onCustomerNameDetected?: (name: string) => void;
+  isWelcomeStage?: boolean;
+}
+
+export function useVoiceSalesman(subdomain: string, options?: UseVoiceSalesmanOptions) {
   // Conversational states exposed to UI
   const [isListening, setIsListening] = useState(false);
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [isUserSpeaking, setIsUserSpeaking] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
   const [isTranscribing, setIsTranscribing] = useState(false);
+  const [isHandlingChat, setIsHandlingChat] = useState(false);
   const [isSideTalk, setIsSideTalk] = useState(false);
   const [isWaiting, setIsWaiting] = useState(false);
+  const [isStopped, setIsStopped] = useState(false);
+  const [autoplayBlocked, setAutoplayBlocked] = useState(false);
+  const [detectedCustomerName, setDetectedCustomerName] = useState<string | null>(null);
   const [salesmanName, setSalesmanName] = useState("Salesman");
   const [salesmanGender, setSalesmanGender] = useState<"male" | "female">(() => {
     if (typeof window !== "undefined") {
@@ -43,279 +94,375 @@ export function useVoiceSalesman(subdomain: string) {
   const [sttError, setSttError] = useState("");
 
   const [salesmanReply, setSalesmanReply] = useState(
-    "Assalam-o-Alaikum! Welcome to our store. I am your personal AI sales assistant. How can I help you today?"
+    "Assalam-o-Alaikum! Hamare store mein aap ka khush amdeed hai. Main aap ki kya madad kar sakta hoon?"
   );
   const [lang, setLang] = useState<"ur-PK" | "en-US">("ur-PK");
 
-  // Single Persistent Audio Controller (Prevents multiple audio objects from ever playing simultaneously)
-  const audioElRef = useRef<HTMLAudioElement | null>(null);
+  // VoiceTransport abstraction (ready for elevenlabs_realtime swap via env)
+  const transportRef = useRef<VoiceTransport | null>(null);
 
-  // Synchronization and Echo Suppression Refs
+  // Synchronization and state refs
   const isSpeakingRef = useRef<boolean>(false);
   const isMutedRef = useRef<boolean>(false);
   const autoListenRef = useRef<boolean>(true);
   const echoCooldownUntilRef = useRef<number>(0);
   const welcomePlayedRef = useRef<boolean>(false);
+  const welcomeDismissedRef = useRef<boolean>(false);
   const welcomeMessageRef = useRef<string>("");
   const welcomeAudioUrlRef = useRef<string>("");
   const lastSalesmanSpokenRef = useRef<string>("");
   const lastProcessedTextRef = useRef<string>("");
   const isHandlingChatRef = useRef<boolean>(false);
   const chatHistoryRef = useRef<ChatMessage[]>([]);
-  const isAbortingIntentionallyRef = useRef<boolean>(false);
   const langRef = useRef<"ur-PK" | "en-US">("ur-PK");
+  const salesmanNameRef = useRef<string>("Salesman");
   const salesmanGenderRef = useRef<"male" | "female">("male");
+  const preferredVoicesRef = useRef<{ urdu: string; english: string } | null>(
+    options?.preferredVoices ?? null
+  );
+  const isWelcomeStageRef = useRef<boolean>(Boolean(options?.isWelcomeStage));
+  const lockedVoiceRef = useRef<string | null>(null);
+  const turnTimingRef = useRef<{
+    speechEndAt: number;
+    transcriptAt: number;
+    chatDoneAt: number;
+    ttsReadyAt?: number;
+    voiceStartAt?: number;
+    backendMetrics?: Record<string, any>;
+  } | null>(null);
+  const onCustomerNameDetectedRef = useRef<((name: string) => void) | undefined>(
+    options?.onCustomerNameDetected
+  );
+  const fallbackSessionIdRef = useRef<string>(
+    `s-${Math.random().toString(36).slice(2)}-${Date.now()}`
+  );
   const speechDebounceRef = useRef<any>(null);
   const lastPartialTranscriptRef = useRef<string>("");
   const isWaitingRef = useRef<boolean>(false);
+  const isStoppedRef = useRef<boolean>(false);
   const activeTurnEpochRef = useRef<number>(0);
-  const audioStreamRef = useRef<MediaStream | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
+  const chatWatchdogRef = useRef<any>(null);
+  const holdingTimerRef = useRef<any>(null);
+  const holdingSpokenForEpochRef = useRef<number>(-1);
+  const pendingScrollTargetRef = useRef<{ productId: string; productName: string } | null>(null);
+  const scrollFallbackTimerRef = useRef<any>(null);
 
-  // Initialize persistent single HTML5 Audio element on client mount
   useEffect(() => {
-    if (typeof window !== "undefined") {
-      const audio = new Audio();
-      audio.preload = "auto";
-      audioElRef.current = audio;
-    }
-    return () => {
-      if (audioElRef.current) {
-        try {
-          audioElRef.current.pause();
-          audioElRef.current.removeAttribute("src");
-          audioElRef.current.load();
-        } catch {}
-        audioElRef.current = null;
-      }
-    };
-  }, []);
+    langRef.current = lang;
+    transportRef.current?.setLanguage(lang);
+  }, [lang]);
 
-  // Initialize hardware microphone audio constraints (AEC, Noise Suppression, AGC)
-  const initAudioHardwareConstraints = useCallback(async () => {
-    if (typeof window === "undefined" || !navigator.mediaDevices?.getUserMedia) return;
-    if (audioStreamRef.current) return;
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true,
-          channelCount: 1,
-        },
-      });
-      audioStreamRef.current = stream;
-    } catch (e) {
-      console.warn("[VoiceSalesman] Hardware audio constraints notice:", e);
-    }
-  }, []);
+  useEffect(() => {
+    isMutedRef.current = isMuted;
+  }, [isMuted]);
 
-  // Speech Recognition Ref
-  const recognitionRef = useRef<any>(null);
+  useEffect(() => {
+    salesmanGenderRef.current = salesmanGender;
+  }, [salesmanGender]);
 
-  // Sync state to mutable refs
-  isMutedRef.current = isMuted;
-  isSpeakingRef.current = isSpeaking;
-  langRef.current = lang;
-  salesmanGenderRef.current = salesmanGender;
+  useEffect(() => {
+    salesmanNameRef.current = salesmanName;
+  }, [salesmanName]);
 
-  // Forward declarations via refs to prevent circular callback dependencies
-  const startRecognitionRef = useRef<() => void>(() => {});
-  const stopAllAudioRef = useRef<() => void>(() => {});
-  const playSpeechRef = useRef<(text: string, audioUrl?: string) => void>(() => {});
+  useEffect(() => {
+    preferredVoicesRef.current = options?.preferredVoices ?? null;
+  }, [options?.preferredVoices]);
+
+  useEffect(() => {
+    isWelcomeStageRef.current = Boolean(options?.isWelcomeStage);
+  }, [options?.isWelcomeStage]);
+
+  useEffect(() => {
+    onCustomerNameDetectedRef.current = options?.onCustomerNameDetected;
+  }, [options?.onCustomerNameDetected]);
+
+  // Ref-bridged handlers so transport callbacks always see latest hook closures
   const handleUserSpeechRef = useRef<(message: string) => Promise<void>>(async () => {});
+  const playSpeechRef = useRef<
+    (text: string, audioUrl?: string | null, ttsTextOverride?: string, audioUrls?: string[] | null) => void
+  >(() => {});
+  const startMicRef = useRef<() => boolean>(() => false);
+  const stopAllAudioRef = useRef<() => void>(() => {});
+  const enterStoppedModeRef = useRef<(transcript: string) => void>(() => {});
+  const handleTranscriptInputRef = useRef<(transcript: string, isFinal: boolean) => void>(() => {});
+  const handleBargeInRef = useRef<() => void>(() => {});
 
-  // 1. Terminate all active audio sources and cancel in-flight requests immediately
+  const resolveTtsUrls = useCallback(
+    (text: string, audioUrl?: string | null, ttsTextOverride?: string, audioUrls?: string[] | null): string[] => {
+      const baseApi = api.defaults.baseURL || "http://localhost:8000/api";
+      const normalize = (url: string): string => {
+        if (url.startsWith("http")) return url;
+        const cleanPath = url.startsWith("/api") ? url.replace("/api", "") : url;
+        return `${baseApi}${cleanPath}`;
+      };
+
+      if (!preferredVoicesRef.current && Array.isArray(audioUrls) && audioUrls.length > 0) {
+        return audioUrls.filter(Boolean).map(normalize);
+      }
+      if (!preferredVoicesRef.current && audioUrl) {
+        return [normalize(audioUrl)];
+      }
+      // If backend explicitly skipped slow Edge-TTS (audioUrl === null), return []
+      // so VoiceTransport speaks immediately via browser speechSynthesis instead of re-polling TTS.
+      if (!preferredVoicesRef.current && audioUrl === null) {
+        return [];
+      }
+
+      const isMale = salesmanGenderRef.current !== "female";
+      let targetVoice = lockedVoiceRef.current || "ur-PK-AsadNeural";
+      if (preferredVoicesRef.current) {
+        targetVoice =
+          langRef.current === "ur-PK"
+            ? preferredVoicesRef.current.urdu
+            : preferredVoicesRef.current.english;
+      } else if (!lockedVoiceRef.current) {
+        if (langRef.current === "ur-PK") {
+          targetVoice = isMale ? "ur-PK-AsadNeural" : "ur-PK-UzmaNeural";
+        } else {
+          targetVoice = isMale ? "en-US-AndrewNeural" : "en-US-AvaNeural";
+        }
+      }
+      const sourceForTts = (ttsTextOverride || text).replace(/[*_#`~>\[\]]/g, "").trim();
+      if (!sourceForTts) return [];
+      return [
+        `${baseApi}/assistant/public/tts?text=${encodeURIComponent(sourceForTts)}&voice=${targetVoice}`,
+      ];
+    },
+    []
+  );
+
+  // Hard stop all active speech playback cleanly
   const stopAllAudio = useCallback(() => {
+    if (speechDebounceRef.current) {
+      clearTimeout(speechDebounceRef.current);
+      speechDebounceRef.current = null;
+    }
+    transportRef.current?.stopSpeaking();
+    isSpeakingRef.current = false;
+    setIsSpeaking(false);
+    isHandlingChatRef.current = false;
+    setIsHandlingChat(false);
+    assistantWebSocket.cancelTTS();
+  }, []);
+  stopAllAudioRef.current = stopAllAudio;
+
+  const stopSpeaking = useCallback(() => {
+    stopAllAudio();
+    echoCooldownUntilRef.current = 0;
+    if (autoListenRef.current && !isMutedRef.current) {
+      setTimeout(() => {
+        if (!isSpeakingRef.current && autoListenRef.current && !isMutedRef.current) {
+          startMicRef.current();
+        }
+      }, 150);
+    }
+  }, [stopAllAudio]);
+
+  // Enter silent semantic stop mode cleanly
+  const enterStoppedMode = useCallback((transcript: string) => {
+    console.log("[Voice][SemanticStop] Entering silent pause mode:", transcript);
     if (abortControllerRef.current) {
       abortControllerRef.current.abort();
       abortControllerRef.current = null;
     }
     activeTurnEpochRef.current++;
-
-    if (speechDebounceRef.current) {
-      clearTimeout(speechDebounceRef.current);
-      speechDebounceRef.current = null;
+    if (chatWatchdogRef.current) {
+      clearTimeout(chatWatchdogRef.current);
+      chatWatchdogRef.current = null;
     }
-    if (audioElRef.current) {
-      try {
-        audioElRef.current.pause();
-        audioElRef.current.currentTime = 0;
-        audioElRef.current.removeAttribute("src");
-        audioElRef.current.load(); // Drops all buffered decoded audio frames in Chrome
-      } catch {}
-    }
-    if (typeof window !== "undefined" && window.speechSynthesis) {
-      try {
-        window.speechSynthesis.cancel();
-      } catch {}
-    }
-    assistantWebSocket.cancelTTS();
-    isSpeakingRef.current = false;
-    setIsSpeaking(false);
-  }, []);
-  stopAllAudioRef.current = stopAllAudio;
-
-  // Manual or Voice Stop / Quiet controller (Immediate 0ms Silence)
-  const stopSpeaking = useCallback(() => {
     stopAllAudioRef.current();
+    if (scrollFallbackTimerRef.current) {
+      clearTimeout(scrollFallbackTimerRef.current);
+      scrollFallbackTimerRef.current = null;
+    }
+    pendingScrollTargetRef.current = null;
+    if (typeof window !== "undefined") {
+      try {
+        window.dispatchEvent(new CustomEvent("salesman:cancel_actions"));
+      } catch {}
+    }
     setIsUserSpeaking(false);
+    setPartialTranscript("");
+    setCurrentText(transcript);
+    setFinalTranscript(transcript);
     setIsTranscribing(false);
     isHandlingChatRef.current = false;
+    setIsHandlingChat(false);
+    lastProcessedTextRef.current = transcript;
     isWaitingRef.current = true;
     setIsWaiting(true);
-    setTimeout(() => {
+    isStoppedRef.current = true;
+    setIsStopped(true);
+    setIsSideTalk(false);
+    // Keep mic listening quietly so customer can wake the salesman back by name
+    if (autoListenRef.current && !isMutedRef.current) {
+      setTimeout(() => {
+        transportRef.current?.startListening(langRef.current);
+      }, 150);
+    }
+  }, []);
+  enterStoppedModeRef.current = enterStoppedMode;
+
+  const resumeFromStop = useCallback(
+    (followUpMessage?: string) => {
+      console.log("[Voice][SemanticStop] Resuming agent", followUpMessage ? "with query" : "via cue/button");
+      isStoppedRef.current = false;
+      setIsStopped(false);
       isWaitingRef.current = false;
       setIsWaiting(false);
-    }, 8000);
-  }, []);
+      lastProcessedTextRef.current = "";
+      autoListenRef.current = true;
 
-  // 2. Play speech using high-definition Neural Edge-TTS (Zero dual-voice overlaps)
-  const playSpeech = useCallback(
-    (text: string, audioUrl?: string) => {
-      if (isMutedRef.current || !text) return;
-
-      // Immediately abort microphone so AI NEVER hears its own output
-      if (recognitionRef.current) {
-        try {
-          isAbortingIntentionallyRef.current = true;
-          recognitionRef.current.abort();
-        } catch {}
-      }
-      setIsListening(false);
-      setIsUserSpeaking(false);
-
-      // Hard stop and purge any previous audio in progress
-      if (audioElRef.current) {
-        try {
-          audioElRef.current.pause();
-          audioElRef.current.currentTime = 0;
-          audioElRef.current.removeAttribute("src");
-          audioElRef.current.load();
-        } catch {}
+      if (followUpMessage && followUpMessage.trim().split(/\s+/).length >= 3) {
+        void handleUserSpeechRef.current(followUpMessage.trim());
+        return;
       }
 
-      lastSalesmanSpokenRef.current = text;
-      isSpeakingRef.current = true;
-      setIsSpeaking(true);
-
-      // Resolve full audio URL
-      let targetUrl = audioUrl;
-      const baseApi = api.defaults.baseURL || "http://localhost:8000/api";
-
-      if (!targetUrl) {
-        const isMale = salesmanGenderRef.current !== "female";
-        let targetVoice = "ur-PK-AsadNeural";
-        if (langRef.current === "ur-PK") {
-          targetVoice = isMale ? "ur-PK-AsadNeural" : "ur-PK-UzmaNeural";
-        } else {
-          targetVoice = isMale ? "en-US-GuyNeural" : "en-US-JennyNeural";
-        }
-        const cleanText = text.replace(/[*_#`~>\[\]]/g, "").trim();
-        const encoded = encodeURIComponent(cleanText);
-        targetUrl = `${baseApi}/assistant/public/tts?text=${encoded}&voice=${targetVoice}`;
-      } else if (!targetUrl.startsWith("http")) {
-        const cleanPath = targetUrl.startsWith("/api") ? targetUrl.replace("/api", "") : targetUrl;
-        targetUrl = `${baseApi}${cleanPath}`;
+      if (!isMutedRef.current) {
+        const reply =
+          langRef.current === "ur-PK" ? "Ji sir, batayein kya madad karoon?" : "Yes sir, how can I help?";
+        const tts =
+          langRef.current === "ur-PK" ? "جی سر، بتائیں کیا مدد کروں؟" : reply;
+        setSalesmanReply(reply);
+        playSpeechRef.current(reply, undefined, tts);
+      } else {
+        transportRef.current?.startListening(langRef.current);
       }
-
-      if (!audioElRef.current && typeof window !== "undefined") {
-        audioElRef.current = new Audio();
-      }
-
-      const audio = audioElRef.current;
-      if (!audio) return;
-
-      audio.src = targetUrl;
-
-      const finishSpeechPlayback = () => {
-        isSpeakingRef.current = false;
-        setIsSpeaking(false);
-        isHandlingChatRef.current = false;
-        isAbortingIntentionallyRef.current = false;
-
-        // Echo protection: 350ms cooldown after speech ends before microphone opens
-        echoCooldownUntilRef.current = Date.now() + 350;
-
-        if (autoListenRef.current && !isMutedRef.current) {
-          setTimeout(() => {
-            if (!isSpeakingRef.current && autoListenRef.current && !isMutedRef.current) {
-              startRecognitionRef.current();
-            }
-          }, 350);
-        }
-      };
-
-      audio.onended = finishSpeechPlayback;
-      audio.onerror = (e) => {
-        console.warn("[VoiceSalesman] Neural audio playback notice:", e);
-        finishSpeechPlayback();
-      };
-
-      audio.play().catch((err) => {
-        // Autoplay blocked pending user gesture: do NOT enable microphone to avoid self-hearing!
-        console.warn("[VoiceSalesman] Autoplay pending user interaction:", err);
-        welcomePlayedRef.current = false;
-        isSpeakingRef.current = false;
-        setIsSpeaking(false);
-        isHandlingChatRef.current = false;
-        isAbortingIntentionallyRef.current = false;
-      });
     },
     []
   );
+
+  // Play single or sentence-queued TTS URLs via VoiceTransport
+  const playSpeech = useCallback(
+    (text: string, audioUrl?: string | null, ttsTextOverride?: string, audioUrls?: string[] | null) => {
+      if (isMutedRef.current || !text || isStoppedRef.current) return;
+
+      lastSalesmanSpokenRef.current = text;
+      const urls = resolveTtsUrls(text, audioUrl, ttsTextOverride, audioUrls);
+      if (turnTimingRef.current) {
+        turnTimingRef.current.ttsReadyAt = Date.now();
+      }
+      isSpeakingRef.current = true;
+      setIsSpeaking(true);
+      setIsListening(false);
+      if (scrollFallbackTimerRef.current) {
+      clearTimeout(scrollFallbackTimerRef.current);
+      scrollFallbackTimerRef.current = null;
+    }
+    pendingScrollTargetRef.current = null;
+    if (typeof window !== "undefined") {
+      try {
+        window.dispatchEvent(new CustomEvent("salesman:cancel_actions"));
+      } catch {}
+    }
+    setIsUserSpeaking(false);
+
+      transportRef.current?.speak(urls, text, langRef.current);
+    },
+    [resolveTtsUrls]
+  );
   playSpeechRef.current = playSpeech;
 
-  // 3. Send customer speech to Groq AI salesman backend
-  const handleUserSpeech = useCallback(
-    async (message: string) => {
+  // Immediate store-screen personal greeting after name capture
+  const greetWithName = useCallback((name: string) => {
+    const clean = (name || "").trim();
+    if (!clean) return;
+    console.log("[Voice][ScreenAction] Greeting customer on store screen:", clean);
+    setDetectedCustomerName(clean);
+    welcomeDismissedRef.current = true;
+    welcomePlayedRef.current = true;
+    isStoppedRef.current = false;
+    setIsStopped(false);
+    isWaitingRef.current = false;
+    setIsWaiting(false);
+    autoListenRef.current = true;
+
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
+    }
+    stopAllAudioRef.current();
+
+    const greetingText = `Shukriya ${clean} bhai, batayein kya dekhna chahenge?`;
+    const greetingTts = `شکریہ ${clean} بھائی، بتائیں کیا دیکھنا چاہیں گے؟`;
+    setSalesmanReply(greetingText);
+    chatHistoryRef.current.push({ role: "assistant", content: greetingText });
+
+    if (!isMutedRef.current) {
+      playSpeechRef.current(greetingText, undefined, greetingTts);
+    } else {
+      startMicRef.current();
+    }
+  }, []);
+
+  // Barge-in callback: customer interrupted while AI audio was playing
+  const handleBargeIn = useCallback(() => {
+    console.log("[Voice][BargeIn] Customer interrupted AI speech — switching to listening");
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
+    }
+    activeTurnEpochRef.current++;
+    if (chatWatchdogRef.current) {
+      clearTimeout(chatWatchdogRef.current);
+      chatWatchdogRef.current = null;
+    }
+    isSpeakingRef.current = false;
+    setIsSpeaking(false);
+    isHandlingChatRef.current = false;
+    setIsHandlingChat(false);
+    echoCooldownUntilRef.current = 0;
+    assistantWebSocket.cancelTTS();
+  }, []);
+  handleBargeInRef.current = handleBargeIn;
+
+  // Shared /chat turn dispatcher for both spoken voice and typed text input
+  const dispatchChatTurn = useCallback(
+    async (message: string, opts?: { fromTextInput?: boolean }) => {
       const trimmed = message.trim();
       if (!trimmed || !subdomain) return;
+      const fromTextInput = Boolean(opts?.fromTextInput);
 
-      // Duplicate & concurrency lock: ignore if already handling a query or assistant is speaking
-      if (isHandlingChatRef.current || isSpeakingRef.current) {
-        console.log("[VoiceSalesman] Dropped speech while assistant busy/speaking:", trimmed);
-        return;
-      }
-      if (trimmed === lastProcessedTextRef.current) return;
-
-      // Explicit Stop / Wait / Hold Command: Stay completely silent (0ms response)
-      if (isHoldOrStopCommand(trimmed)) {
-        console.log("[VoiceSalesman] Customer hold command intercepted in handleUserSpeech:", trimmed);
-        if (abortControllerRef.current) {
-          abortControllerRef.current.abort();
-          abortControllerRef.current = null;
-        }
-        activeTurnEpochRef.current++;
+      if (fromTextInput) {
         stopAllAudioRef.current();
-        setIsTranscribing(false);
         isHandlingChatRef.current = false;
-        setIsUserSpeaking(false);
-        setIsWaiting(true);
-        isWaitingRef.current = true;
-        setCurrentText(trimmed);
-        setFinalTranscript(trimmed);
-        setTimeout(() => {
-          lastProcessedTextRef.current = "";
-        }, 1500);
+        setIsHandlingChat(false);
+        isWaitingRef.current = false;
+        setIsWaiting(false);
+        isStoppedRef.current = false;
+        setIsStopped(false);
+      } else {
+        if (isHandlingChatRef.current) {
+          console.log("[Voice][Drop] Dropped speech while turn lock active:", trimmed);
+          return;
+        }
+        if (trimmed === lastProcessedTextRef.current) return;
+      }
+
+      if (isSemanticStopCommand(trimmed)) {
+        enterStoppedModeRef.current(trimmed);
         return;
       }
 
-      // Acoustic echo guard: Discard if within echo cooldown or if speech matches AI recent output
-      if (Date.now() < echoCooldownUntilRef.current) {
-        console.warn("[VoiceSalesman] Echo guard suppressed speech inside cooldown:", trimmed);
-        return;
-      }
+      if (!fromTextInput) {
+        if (Date.now() < echoCooldownUntilRef.current) {
+          console.warn("[Voice][EchoGuard] Suppressed inside cooldown:", trimmed);
+          return;
+        }
 
-      const lower = trimmed.toLowerCase();
-      const isEchoGreeting =
-        (lower.includes("assalam") && lower.includes("welcome")) ||
-        (welcomeMessageRef.current && lower.length > 8 && welcomeMessageRef.current.toLowerCase().includes(lower)) ||
-        (lastSalesmanSpokenRef.current && lower.length > 8 && lastSalesmanSpokenRef.current.toLowerCase().includes(lower));
+        const lower = trimmed.toLowerCase();
+        const lowerWords = lower.split(/\s+/).filter(Boolean);
+        const isEchoGreeting =
+          lower.length >= 18 &&
+          lowerWords.length >= 4 &&
+          ((welcomeMessageRef.current && welcomeMessageRef.current.toLowerCase().includes(lower)) ||
+            (lastSalesmanSpokenRef.current && lastSalesmanSpokenRef.current.toLowerCase().includes(lower)));
 
-      if (isEchoGreeting) {
-        console.warn("[VoiceSalesman] Echo guard suppressed self-hearing:", trimmed);
-        return;
+        if (isEchoGreeting) {
+          console.warn("[Voice][EchoGuard] Suppressed AI self-hearing:", trimmed);
+          return;
+        }
       }
 
       if (abortControllerRef.current) {
@@ -325,338 +472,597 @@ export function useVoiceSalesman(subdomain: string) {
       abortControllerRef.current = currentAbort;
 
       const turnEpoch = ++activeTurnEpochRef.current;
+      const nowTranscript = Date.now();
+      if (!turnTimingRef.current || fromTextInput) {
+        turnTimingRef.current = {
+          speechEndAt: nowTranscript,
+          transcriptAt: nowTranscript,
+          chatDoneAt: nowTranscript,
+        };
+      } else {
+        turnTimingRef.current.transcriptAt = nowTranscript;
+      }
+
       isHandlingChatRef.current = true;
-      lastProcessedTextRef.current = trimmed;
+      setIsHandlingChat(true);
+      setIsWaiting(false);
+      isWaitingRef.current = false;
+      setIsSideTalk(false);
       setCurrentText(trimmed);
       setFinalTranscript(trimmed);
-      setPartialTranscript("");
       setIsTranscribing(true);
 
+      if (chatWatchdogRef.current) clearTimeout(chatWatchdogRef.current);
+      if (holdingTimerRef.current) clearTimeout(holdingTimerRef.current);
+      holdingTimerRef.current = setTimeout(() => {
+        if (
+          isHandlingChatRef.current &&
+          activeTurnEpochRef.current === turnEpoch &&
+          !isMutedRef.current &&
+          !isStoppedRef.current &&
+          holdingSpokenForEpochRef.current !== turnEpoch
+        ) {
+          holdingSpokenForEpochRef.current = turnEpoch;
+          const holdDisplay =
+            langRef.current === "ur-PK"
+              ? "Ek second sir, check kar raha hoon."
+              : "One second please, let me check that.";
+          const holdTts =
+            langRef.current === "ur-PK"
+              ? "ایک سیکنڈ سر، چیک کر رہا ہوں۔"
+              : holdDisplay;
+          console.log("[Voice][HoldingLine] Spoken after 3.2s deadline for turn:", turnEpoch);
+          const holdUrls = resolveTtsUrls(holdDisplay, undefined, holdTts);
+          transportRef.current?.speak(holdUrls, holdDisplay, langRef.current);
+        }
+      }, 3200);
+      chatWatchdogRef.current = setTimeout(() => {
+        if (isHandlingChatRef.current && activeTurnEpochRef.current === turnEpoch) {
+          console.warn("[Voice][Watchdog] Unlocking stuck isHandlingChatRef after 15s");
+          isHandlingChatRef.current = false;
+          setIsHandlingChat(false);
+          setIsTranscribing(false);
+        }
+      }, 15000);
+
+      lastProcessedTextRef.current = trimmed;
       chatHistoryRef.current.push({ role: "user", content: trimmed });
+      if (chatHistoryRef.current.length > 10) {
+        chatHistoryRef.current = chatHistoryRef.current.slice(-10);
+      }
+
+      const activeSid = assistantWebSocket.getSessionId() || fallbackSessionIdRef.current;
+      const cartSnapshot = buildCartSnapshot(subdomain);
+      const requestHistory: ChatMessage[] = chatHistoryRef.current.slice(-4);
+      console.log("[Voice][ChatRequest]", { subdomain, language: langRef.current, message: trimmed });
 
       try {
         const res = await api.post(
           `/assistant/public/${subdomain}/chat`,
           {
             message: trimmed,
-            history: chatHistoryRef.current.slice(-4),
-            session_id: assistantWebSocket.getSessionId() || undefined,
+            history: requestHistory,
+            session_id: activeSid,
             language: langRef.current,
+            cart_items: cartSnapshot,
+            preferred_voice: preferredVoicesRef.current
+              ? langRef.current === "ur-PK"
+                ? preferredVoicesRef.current.urdu
+                : preferredVoicesRef.current.english
+              : lockedVoiceRef.current || undefined,
           },
           { signal: currentAbort.signal }
         );
 
-        // Drop stale responses if user has initiated a newer speech turn during inflight request
-        if (turnEpoch !== activeTurnEpochRef.current || currentAbort.signal.aborted) {
-          console.log("[VoiceSalesman] Dropped stale response from turn epoch:", turnEpoch);
+        if (turnEpoch !== activeTurnEpochRef.current || isStoppedRef.current) {
+          console.log("[Voice][Stale] Discarding superseded/stopped chat response.");
+          setIsTranscribing(false);
           return;
         }
 
-        // 1. If addressedness engine detected side-talk, stay politely quiet
-        if (res.data.suggested_action === "stay_silent") {
-          setIsTranscribing(false);
-          isHandlingChatRef.current = false;
-          setIsSideTalk(true);
-          setTimeout(() => setIsSideTalk(false), 4500);
-          setTimeout(() => {
-            lastProcessedTextRef.current = "";
-          }, 2000);
-          return;
+        if (holdingTimerRef.current) {
+          clearTimeout(holdingTimerRef.current);
+          holdingTimerRef.current = null;
+        }
+        if (res.data.salesman_name) {
+          setSalesmanName(formatSalesmanName(res.data.salesman_name, "Salesman"));
         }
 
-        // 2. If customer paused mid-thought or requested hold, hold turn without answering
-        if (res.data.suggested_action === "hold_turn") {
+        // Silent / Stop / Side-talk handling
+        if (res.data.addressed === false) {
           setIsTranscribing(false);
-          isHandlingChatRef.current = false;
-          setIsWaiting(true);
-          isWaitingRef.current = true;
+          if (res.data.mode === "waiting") {
+            console.log("[Voice][SemanticStop] Backend indicated waiting mode.");
+            isWaitingRef.current = true;
+            setIsWaiting(true);
+            isStoppedRef.current = true;
+            setIsStopped(true);
+            setIsSideTalk(false);
+            setTimeout(() => {
+              lastProcessedTextRef.current = "";
+            }, 1200);
+            return;
+          }
+          if (res.data.mode === "ignore") {
+            console.log("[Voice][SideTalk] Backend ignored background/side talk.");
+            setIsSideTalk(true);
+            setTimeout(() => {
+              lastProcessedTextRef.current = "";
+            }, 1200);
+            return;
+          }
+          if (res.data.mode === "clarify") {
+            setIsSideTalk(true);
+            const clarifyReply = res.data.reply || "Sir, kya aap mujhse mukhatab hain?";
+            const clarifySpoken = res.data.spoken_text || clarifyReply;
+            const clarifyAudio = res.data.audio_url;
+            setSalesmanReply(clarifyReply);
+            playSpeechRef.current(clarifySpoken, clarifyAudio, res.data.tts_text, res.data.audio_urls);
+            setTimeout(() => {
+              lastProcessedTextRef.current = "";
+            }, 1500);
+            return;
+          }
+        }
+
+        if (!res.data.reply && !res.data.spoken_text) {
+          console.error("[Voice][Error] EMPTY_REPLY", res.data);
+          const retryMsg =
+            langRef.current === "ur-PK"
+              ? "Thora waqt lag raha hai, aap apna sawal dubara pooch lein ya card par click karein."
+              : "Connection is slow; please tap any product or ask again.";
+          const retryTts =
+            langRef.current === "ur-PK" ? "تھوڑا وقت لگ رہا ہے، آپ اپنا سوال دوبارہ پوچھ لیں۔" : retryMsg;
+          setSalesmanReply(retryMsg);
+          setIsTranscribing(false);
+          playSpeechRef.current(retryMsg, undefined, retryTts);
           setTimeout(() => {
             lastProcessedTextRef.current = "";
           }, 1500);
           return;
         }
 
-        // 3. Clarification action: Customer addressed side-party during ongoing conversation, politely inquire
-        if (res.data.suggested_action === "ask_clarification") {
-          setIsTranscribing(false);
-          isHandlingChatRef.current = false;
-          setIsSideTalk(true);
-          setTimeout(() => setIsSideTalk(false), 5000);
-
-          const clarifyReply = res.data.reply || "Sir, kya aap mujhse mukhatab hain?";
-          const clarifySpoken = res.data.spoken_text || clarifyReply;
-          const clarifyAudio = res.data.audio_url;
-
-          setSalesmanReply(clarifyReply);
-          playSpeechRef.current(clarifySpoken, clarifyAudio);
-
-          setTimeout(() => {
-            lastProcessedTextRef.current = "";
-          }, 2500);
-          return;
-        }
-
-        // If backend returned empty text, stay completely silent
-        if (!res.data.reply || !res.data.spoken_text) {
-          setIsTranscribing(false);
-          isHandlingChatRef.current = false;
-          setTimeout(() => {
-            lastProcessedTextRef.current = "";
-          }, 1500);
-          return;
-        }
-
-        const reply = res.data.reply || "Ji, main aap ki madad ke liye hazir hoon.";
+        const reply = res.data.reply || res.data.spoken_text || "Ji, main aap ki madad ke liye hazir hoon.";
         const spoken = res.data.spoken_text || reply;
+        const ttsText = res.data.tts_text || undefined;
         const audioUrl = res.data.audio_url;
+        const audioUrls: string[] | undefined = Array.isArray(res.data.audio_urls)
+          ? res.data.audio_urls
+          : undefined;
+
+        console.log("[Voice][ChatReply]", {
+          reply,
+          tool_call: res.data.tool_call?.action || null,
+          sentences: audioUrls?.length || (audioUrl ? 1 : 0),
+        });
+
+        if (res.data.voice && !preferredVoicesRef.current) {
+          lockedVoiceRef.current = res.data.voice;
+        }
+        if (turnTimingRef.current) {
+          turnTimingRef.current.chatDoneAt = Date.now();
+          turnTimingRef.current.backendMetrics = res.data.metrics || undefined;
+        }
+
+        if (res.data.customer_name && !welcomeDismissedRef.current) {
+          setDetectedCustomerName(res.data.customer_name);
+          onCustomerNameDetectedRef.current?.(res.data.customer_name);
+        }
 
         setSalesmanReply(reply);
         chatHistoryRef.current.push({ role: "assistant", content: reply });
         setIsTranscribing(false);
-        isHandlingChatRef.current = false;
 
-        // Play the neural voice reply
-        playSpeechRef.current(spoken, audioUrl);
+        // Dispatch tool action immediately for grid/highlight state sync
+        const toolCall = res.data.tool_call;
+        if (toolCall && typeof toolCall.action === "string") {
+          console.log("[Voice][ScreenAction]", toolCall);
+          const scrollTarget = toolCall.product ?? toolCall.products?.[0] ?? null;
+          const scrollTargetId = scrollTarget?.id ? String(scrollTarget.id) : "";
+          const scrollTargetName = scrollTarget?.name ? String(scrollTarget.name) : "";
+          const isScrollableProduct =
+            Boolean(scrollTargetId) &&
+            (toolCall.action === "highlight_product" ||
+              toolCall.action === "filter_products" ||
+              toolCall.action === "open_product");
 
-        // Reset duplicate lock after 3 seconds so customer can speak again
+          if (isScrollableProduct) {
+            pendingScrollTargetRef.current = {
+              productId: scrollTargetId,
+              productName: scrollTargetName,
+            };
+          } else {
+            pendingScrollTargetRef.current = null;
+          }
+
+          try {
+            window.dispatchEvent(
+              new CustomEvent("salesman:action", {
+                detail: { ...toolCall, deferScroll: isScrollableProduct },
+              })
+            );
+          } catch {}
+          if (toolCall.action === "order_placed" && toolCall.order_id) {
+            try {
+              localStorage.removeItem(`${CART_KEY_PREFIX}_${subdomain}`);
+            } catch {}
+          }
+          // Fallback scroll if audio is muted or playback is blocked so muted sessions still scroll smoothly
+          if (isScrollableProduct) {
+            if (scrollFallbackTimerRef.current) clearTimeout(scrollFallbackTimerRef.current);
+            scrollFallbackTimerRef.current = setTimeout(() => {
+              const pending = pendingScrollTargetRef.current;
+              if (pending) {
+                pendingScrollTargetRef.current = null;
+                try {
+                  window.dispatchEvent(new CustomEvent("salesman:speak_scroll", { detail: pending }));
+                } catch {}
+              }
+            }, isMutedRef.current ? 40 : 450);
+          }
+        }
+
+        // Start sentence-by-sentence voice playback (or immediate browser speechSynthesis if audio_urls is null)
+        playSpeechRef.current(spoken, audioUrl ?? null, ttsText, audioUrls);
+
         setTimeout(() => {
           lastProcessedTextRef.current = "";
-        }, 3000);
+        }, 2500);
       } catch (err: any) {
-        if (err?.name === "CanceledError" || err?.name === "AbortError" || currentAbort.signal.aborted) {
-          console.log("[VoiceSalesman] In-flight speech request aborted.");
+        if (err?.name === "CanceledError" || err?.name === "AbortError" || err?.code === "ERR_CANCELED") {
           setIsTranscribing(false);
-          isHandlingChatRef.current = false;
           return;
         }
-        console.warn("[VoiceSalesman] Chat API error:", err);
+        console.error("[Voice][Error] CHAT_FAILED", err?.response?.status || err?.message);
+        if (turnEpoch !== activeTurnEpochRef.current) return;
+        setIsTranscribing(false);
         const fallback =
           langRef.current === "ur-PK"
-            ? "Hamare paas behtareen collection hai. Aap ko kis cheez ki talash hai?"
-            : "We have an amazing collection. What are you looking for today?";
+            ? "Network thora slow hai sir, aap dobara bol lein ya kisi item par click karein."
+            : "Connection is slow right now, please try again.";
+        const fallbackTts =
+          langRef.current === "ur-PK"
+            ? "نیٹ ورک تھوڑا سلو ہے سر، آپ دوبارہ بول لیں۔"
+            : fallback;
         setSalesmanReply(fallback);
-        setIsTranscribing(false);
-        isHandlingChatRef.current = false;
-
-        playSpeechRef.current(fallback);
-
+        playSpeechRef.current(fallback, undefined, fallbackTts);
         setTimeout(() => {
           lastProcessedTextRef.current = "";
-        }, 3000);
+        }, 1500);
+      } finally {
+        if (holdingTimerRef.current) {
+          clearTimeout(holdingTimerRef.current);
+          holdingTimerRef.current = null;
+        }
+        if (chatWatchdogRef.current) {
+          clearTimeout(chatWatchdogRef.current);
+          chatWatchdogRef.current = null;
+        }
+        if (activeTurnEpochRef.current === turnEpoch) {
+          isHandlingChatRef.current = false;
+          setIsHandlingChat(false);
+        }
       }
     },
     [subdomain]
   );
+
+  const handleUserSpeech = useCallback(
+    async (message: string) => dispatchChatTurn(message, { fromTextInput: false }),
+    [dispatchChatTurn]
+  );
   handleUserSpeechRef.current = handleUserSpeech;
 
-  // 4. Primary Speech Recognition Engine (Web Speech API)
-  const startWebSpeech = useCallback(() => {
-    if (typeof window === "undefined") return false;
-    const SpeechRec = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-    if (!SpeechRec) {
-      setSttError("Voice recognition requires Google Chrome or Microsoft Edge.");
-      return false;
+  const sendTextMessage = useCallback(
+    async (message: string) => dispatchChatTurn(message, { fromTextInput: true }),
+    [dispatchChatTurn]
+  );
+
+  // Process interim and final STT transcripts from VoiceTransport
+  const handleTranscriptInput = useCallback((transcript: string, isFinal: boolean) => {
+    if (!transcript) return;
+
+    // 0. Welcome-stage instant single-shot name capture (never double-ask or chat-loop on welcome)
+    if (isWelcomeStageRef.current && !welcomeDismissedRef.current && isFinal) {
+      const extracted = extractCustomerName(transcript, { expectingName: true });
+      if (extracted.kind === "name") {
+        console.log("[Voice][WelcomeName] Immediate capture without roundtrip:", extracted.value);
+        welcomeDismissedRef.current = true;
+        welcomePlayedRef.current = true;
+        stopAllAudioRef.current();
+        setPartialTranscript("");
+        setFinalTranscript(transcript);
+        setDetectedCustomerName(extracted.value);
+        onCustomerNameDetectedRef.current?.(extracted.value);
+        return;
+      }
     }
 
-    initAudioHardwareConstraints();
-    setMicError("");
-    setSttError("");
+    // 1. Semantic Stop Command -> ALWAYS intercept even while speaking/busy
+    if (isSemanticStopCommand(transcript)) {
+      enterStoppedModeRef.current(transcript);
+      return;
+    }
 
-    if (!recognitionRef.current) {
-      const recognition = new SpeechRec();
-      recognition.continuous = true;
-      recognition.interimResults = true;
-      recognition.lang = langRef.current;
-
-      recognition.onstart = () => {
-        setIsListening(true);
-        isAbortingIntentionallyRef.current = false;
-      };
-
-      recognition.onend = () => {
-        setIsListening(false);
-        setIsUserSpeaking(false);
-        // Only restart listening if autoListen is enabled, AI is not speaking, and it wasn't an intentional abort
-        if (
-          autoListenRef.current &&
-          !isSpeakingRef.current &&
-          !isMutedRef.current &&
-          !isAbortingIntentionallyRef.current
-        ) {
-          setTimeout(() => {
-            if (!isSpeakingRef.current && autoListenRef.current && !isMutedRef.current) {
-              try {
-                recognition.start();
-              } catch {}
-            }
-          }, 300);
-        }
-      };
-
-      recognition.onsoundstart = () => {
-        // Only mark user speaking if assistant is not currently speaking
-        if (!isSpeakingRef.current && Date.now() >= echoCooldownUntilRef.current) {
-          setIsUserSpeaking(true);
-        }
-      };
-
-      recognition.onerror = (e: any) => {
-        if (e.error === "not-allowed" || e.error === "permission-denied") {
-          setMicError("Microphone permission was denied. Please allow microphone in your browser.");
-        } else if (e.error !== "no-speech" && e.error !== "aborted") {
-          console.warn("[VoiceSalesman] Speech recognition notice:", e.error);
-        }
-      };
-
-      recognition.onresult = (e: any) => {
-        const last = e.results.length - 1;
-        const result = e.results[last];
-        const transcript = result[0]?.transcript?.trim();
-        const isFinal = result.isFinal;
-
-        if (!transcript) return;
-
-        // 1. Instant Voice Interruption / Stop / Wait Intercept (0ms):
-        if (isHoldOrStopCommand(transcript)) {
-          console.log("[VoiceSalesman] Customer hold/stop command detected:", transcript);
-          if (abortControllerRef.current) {
-            abortControllerRef.current.abort();
-            abortControllerRef.current = null;
-          }
-          activeTurnEpochRef.current++;
-          stopAllAudioRef.current();
-          if (speechDebounceRef.current) {
-            clearTimeout(speechDebounceRef.current);
-            speechDebounceRef.current = null;
-          }
-          setIsUserSpeaking(false);
-          setPartialTranscript("");
-          setCurrentText(transcript);
-          setFinalTranscript(transcript);
-          setIsTranscribing(false);
-          isHandlingChatRef.current = false;
-          lastProcessedTextRef.current = transcript;
-          isWaitingRef.current = true;
-          setIsWaiting(true);
-          setIsSideTalk(false);
-          return;
-        }
-
-        // Customer was paused/waiting and has now started speaking their query
-        if (isWaitingRef.current) {
-          isWaitingRef.current = false;
-          setIsWaiting(false);
-        }
-
-        // Triple Echo Shield & Concurrency Guard:
-        // 1. If AI is speaking OR currently handling chat -> ignore to prevent overlapping turns & echo
-        // 2. If within post-speech cooldown grace period -> ignore
-        if (isSpeakingRef.current || isHandlingChatRef.current || Date.now() < echoCooldownUntilRef.current) {
-          return;
-        }
-
-        // 3. If transcript matches AI's own recent words -> ignore
-        const lower = transcript.toLowerCase();
-        if (
-          lower.includes("assalam-o-alaikum") ||
-          lower.includes("welcome to") ||
-          (welcomeMessageRef.current && lower.length > 6 && welcomeMessageRef.current.toLowerCase().includes(lower)) ||
-          (lastSalesmanSpokenRef.current && lower.length > 6 && lastSalesmanSpokenRef.current.toLowerCase().includes(lower))
-        ) {
-          return;
-        }
-
+    // 2. If currently paused in Semantic Stop Mode -> remain completely silent until woken by name/cue
+    if (isStoppedRef.current) {
+      if (isWakeOrResumeCommand(transcript, salesmanNameRef.current)) {
         if (isFinal) {
-          if (speechDebounceRef.current) {
-            clearTimeout(speechDebounceRef.current);
-            speechDebounceRef.current = null;
-          }
-          if (isSpeakingRef.current || isHandlingChatRef.current) return;
-          setIsUserSpeaking(false);
-          setPartialTranscript("");
-          setFinalTranscript(transcript);
-          handleUserSpeechRef.current(transcript);
-        } else {
-          if (isSpeakingRef.current || isHandlingChatRef.current) return;
-          setIsUserSpeaking(true);
-          setPartialTranscript(transcript);
-          lastPartialTranscriptRef.current = transcript;
-
-          // Fast-Path Dynamic Silence Endpointing:
-          // Eliminate Chrome 2.5s finalization lag!
-          // 380ms for multi-word queries, 450ms for single-word queries (e.g. "haan", "ji", "suit", "price").
-          if (speechDebounceRef.current) {
-            clearTimeout(speechDebounceRef.current);
-          }
-          const words = transcript.trim().split(/\s+/);
-          const wordCount = words.length;
-          const hasValidSpeech = wordCount >= 2 || (wordCount === 1 && transcript.trim().length >= 2);
-
-          if (hasValidSpeech) {
-            const debounceDelay = wordCount >= 2 ? 380 : 450;
-            speechDebounceRef.current = setTimeout(() => {
-              if (
-                !isSpeakingRef.current &&
-                !isHandlingChatRef.current &&
-                lastPartialTranscriptRef.current.trim() &&
-                lastPartialTranscriptRef.current.trim() !== lastProcessedTextRef.current
-              ) {
-                const immediateSpeech = lastPartialTranscriptRef.current.trim();
-                setIsUserSpeaking(false);
-                setPartialTranscript("");
-                setFinalTranscript(immediateSpeech);
-                handleUserSpeechRef.current(immediateSpeech);
-              }
-            }, debounceDelay);
-          }
+          resumeFromStop(transcript);
         }
+      } else {
+        if (isFinal) {
+          console.log("[Voice][SemanticStop] Staying silent (paused), ignoring:", transcript);
+        }
+      }
+      return;
+    }
+
+    // Check echo of AI's own spoken text before deciding barge-in
+    const lower = transcript.toLowerCase();
+    const lowerWords = lower.split(/\s+/).filter(Boolean);
+    if (
+      lower.length >= 14 &&
+      lowerWords.length >= 3 &&
+      ((welcomeMessageRef.current && welcomeMessageRef.current.toLowerCase().includes(lower)) ||
+        (lastSalesmanSpokenRef.current && lastSalesmanSpokenRef.current.toLowerCase().includes(lower)))
+    ) {
+      return;
+    }
+
+    // 3. Real customer speech while agent is speaking or processing previous pitch ->
+    // IMMEDIATE BARGE-IN: cancel previous TTS + pending scroll actions, listen/override cleanly.
+    if (isSpeakingRef.current || isHandlingChatRef.current) {
+      const words = transcript.trim().split(/\s+/).filter(Boolean);
+      if (isFinal || words.length >= 2) {
+        console.log("[Voice][OverrideBargeIn] New speech interrupted ongoing pitch:", transcript);
+        handleBargeInRef.current();
+        stopAllAudioRef.current();
+        if (scrollFallbackTimerRef.current) {
+          clearTimeout(scrollFallbackTimerRef.current);
+          scrollFallbackTimerRef.current = null;
+        }
+        pendingScrollTargetRef.current = null;
+        try {
+          window.dispatchEvent(new CustomEvent("salesman:cancel_actions"));
+        } catch {}
+        echoCooldownUntilRef.current = 0;
+        lastProcessedTextRef.current = "";
+        if (!isFinal) {
+          // Let debounce/final below collect full new sentence cleanly
+        }
+      } else {
+        return;
+      }
+    }
+
+    if (Date.now() < echoCooldownUntilRef.current) {
+      return;
+    }
+
+    if (isFinal) {
+      if (speechDebounceRef.current) {
+        clearTimeout(speechDebounceRef.current);
+        speechDebounceRef.current = null;
+      }
+      console.log("[Voice][Transcript] FINAL:", transcript);
+      turnTimingRef.current = {
+        speechEndAt: Date.now(),
+        transcriptAt: Date.now(),
+        chatDoneAt: Date.now(),
       };
-
-      recognitionRef.current = recognition;
+      if (scrollFallbackTimerRef.current) {
+      clearTimeout(scrollFallbackTimerRef.current);
+      scrollFallbackTimerRef.current = null;
     }
-
-    try {
-      isAbortingIntentionallyRef.current = false;
-      recognitionRef.current.start();
-      return true;
-    } catch {
-      return true;
-    }
-  }, []);
-
-  const startRecognition = useCallback(() => {
-    startWebSpeech();
-  }, [startWebSpeech]);
-  startRecognitionRef.current = startRecognition;
-
-  // 5. Language Switcher: Update recognition language dynamically
-  useEffect(() => {
-    if (recognitionRef.current) {
+    pendingScrollTargetRef.current = null;
+    if (typeof window !== "undefined") {
       try {
-        isAbortingIntentionallyRef.current = true;
-        recognitionRef.current.abort();
-        recognitionRef.current.lang = lang;
-        if (autoListenRef.current && !isSpeakingRef.current) {
-          setTimeout(() => {
-            try {
-              isAbortingIntentionallyRef.current = false;
-              recognitionRef.current.start();
-            } catch {}
-          }, 300);
-        }
+        window.dispatchEvent(new CustomEvent("salesman:cancel_actions"));
       } catch {}
     }
-  }, [lang]);
+    setIsUserSpeaking(false);
+      setPartialTranscript("");
+      setFinalTranscript(transcript);
+      void handleUserSpeechRef.current(transcript);
+    } else {
+      setIsUserSpeaking(true);
+      setPartialTranscript(transcript);
+      lastPartialTranscriptRef.current = transcript;
 
-  // 6. Connect WebSocket for Real-Time Telemetry (Bound strictly to subdomain)
+      if (speechDebounceRef.current) {
+        clearTimeout(speechDebounceRef.current);
+      }
+      const words = transcript.trim().split(/\s+/);
+      const wordCount = words.length;
+      const hasValidSpeech = wordCount >= 2 || (wordCount === 1 && transcript.trim().length >= 2);
+      if (hasValidSpeech) {
+        const debounceDelay = wordCount >= 3 ? 650 : 800;
+        speechDebounceRef.current = setTimeout(() => {
+          if (
+            !isSpeakingRef.current &&
+            !isHandlingChatRef.current &&
+            !isStoppedRef.current &&
+            lastPartialTranscriptRef.current.trim() &&
+            lastPartialTranscriptRef.current.trim() !== lastProcessedTextRef.current
+          ) {
+            const immediateSpeech = lastPartialTranscriptRef.current.trim();
+            if (isWelcomeStageRef.current && !welcomeDismissedRef.current) {
+              const extracted = extractCustomerName(immediateSpeech, { expectingName: true });
+              if (extracted.kind === "name") {
+                console.log("[Voice][WelcomeName] Immediate capture on debounced speech:", extracted.value);
+                welcomeDismissedRef.current = true;
+                welcomePlayedRef.current = true;
+                stopAllAudioRef.current();
+                if (scrollFallbackTimerRef.current) {
+      clearTimeout(scrollFallbackTimerRef.current);
+      scrollFallbackTimerRef.current = null;
+    }
+    pendingScrollTargetRef.current = null;
+    if (typeof window !== "undefined") {
+      try {
+        window.dispatchEvent(new CustomEvent("salesman:cancel_actions"));
+      } catch {}
+    }
+    setIsUserSpeaking(false);
+                setPartialTranscript("");
+                setFinalTranscript(immediateSpeech);
+                setDetectedCustomerName(extracted.value);
+                onCustomerNameDetectedRef.current?.(extracted.value);
+                return;
+              }
+            }
+            console.log("[Voice][Transcript] DEBOUNCED:", immediateSpeech);
+            turnTimingRef.current = {
+              speechEndAt: Date.now(),
+              transcriptAt: Date.now(),
+              chatDoneAt: Date.now(),
+            };
+            if (scrollFallbackTimerRef.current) {
+      clearTimeout(scrollFallbackTimerRef.current);
+      scrollFallbackTimerRef.current = null;
+    }
+    pendingScrollTargetRef.current = null;
+    if (typeof window !== "undefined") {
+      try {
+        window.dispatchEvent(new CustomEvent("salesman:cancel_actions"));
+      } catch {}
+    }
+    setIsUserSpeaking(false);
+            setPartialTranscript("");
+            setFinalTranscript(immediateSpeech);
+            void handleUserSpeechRef.current(immediateSpeech);
+          }
+        }, debounceDelay);
+      }
+    }
+  }, [resumeFromStop]);
+  handleTranscriptInputRef.current = handleTranscriptInput;
+
+  const startMic = useCallback((): boolean => {
+    console.log("[Voice][MicStart] Activating mic", { lang: langRef.current, stopped: isStoppedRef.current });
+    autoListenRef.current = true;
+    isWaitingRef.current = false;
+    setIsWaiting(false);
+    isStoppedRef.current = false;
+    setIsStopped(false);
+    setMicError("");
+    setSttError("");
+    const transport = transportRef.current;
+    if (!transport) return false;
+    void transport.initAudioConstraints();
+    return transport.startListening(langRef.current);
+  }, []);
+  startMicRef.current = startMic;
+
+  // Create VoiceTransport once on mount (browser only)
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const mode = getConfiguredVoiceMode();
+    const transport = createVoiceTransport(mode, {
+      onListeningChange: (listening) => setIsListening(listening),
+      onSpeakingChange: (speaking) => {
+        isSpeakingRef.current = speaking;
+        setIsSpeaking(speaking);
+      },
+      onUserSpeechEnergy: (speaking) => {
+        if (!isSpeakingRef.current && !isStoppedRef.current) {
+          setIsUserSpeaking(speaking);
+          if (speaking && turnTimingRef.current) {
+            turnTimingRef.current.speechEndAt = Date.now();
+          }
+        }
+      },
+      onTranscript: ({ transcript, isFinal }) => {
+        handleTranscriptInputRef.current(transcript, isFinal);
+      },
+      onBargeInDetected: () => handleBargeInRef.current(),
+      onAudioPlayStart: (_url) => {
+        isSpeakingRef.current = true;
+        setIsSpeaking(true);
+        // Trigger smooth 900-1200ms eased scroll at exact moment voice starts speaking
+        if (scrollFallbackTimerRef.current) {
+          clearTimeout(scrollFallbackTimerRef.current);
+          scrollFallbackTimerRef.current = null;
+        }
+        const pendingScroll = pendingScrollTargetRef.current;
+        if (pendingScroll) {
+          pendingScrollTargetRef.current = null;
+          try {
+            window.dispatchEvent(
+              new CustomEvent("salesman:speak_scroll", { detail: pendingScroll })
+            );
+          } catch {}
+        }
+        const now = Date.now();
+        const timing = turnTimingRef.current;
+        if (timing) {
+          timing.voiceStartAt = now;
+          const latencyPayload = {
+            stt_ms: Math.max(0, timing.transcriptAt - timing.speechEndAt),
+            llm_ms: Math.max(0, timing.chatDoneAt - timing.transcriptAt),
+            tts_ms: Math.max(0, now - timing.chatDoneAt),
+            total_ms: Math.max(0, now - timing.speechEndAt),
+            backend: timing.backendMetrics || null,
+          };
+          if (typeof window !== "undefined") {
+            const list = Array.isArray((window as any).__mbLatencyLog) ? (window as any).__mbLatencyLog : [];
+            list.push(latencyPayload);
+            (window as any).__mbLatencyLog = list;
+          }
+          console.log("[Voice][Latency]", latencyPayload);
+          turnTimingRef.current = null;
+        }
+      },
+      onAudioEnded: () => {
+        isSpeakingRef.current = false;
+        setIsSpeaking(false);
+        isHandlingChatRef.current = false;
+        setIsHandlingChat(false);
+        // Short 220ms settle before mic opens, without blocking real queries
+        echoCooldownUntilRef.current = Date.now() + 220;
+        if (autoListenRef.current && !isMutedRef.current) {
+          setTimeout(() => {
+            echoCooldownUntilRef.current = 0;
+            if (!isSpeakingRef.current && autoListenRef.current && !isMutedRef.current) {
+              transportRef.current?.startListening(langRef.current);
+            }
+          }, 240);
+        }
+      },
+      onPlaybackError: (err) => {
+        console.warn("[Voice][PlaybackError]", err);
+      },
+      onAutoplayBlocked: () => {
+        isSpeakingRef.current = false;
+        setIsSpeaking(false);
+        setAutoplayBlocked(true);
+        if (autoListenRef.current && !isMutedRef.current) {
+          setTimeout(() => {
+            if (!isSpeakingRef.current && autoListenRef.current && !isMutedRef.current) {
+              transportRef.current?.startListening(langRef.current);
+            }
+          }, 250);
+        }
+      },
+      onMicError: (err) => setMicError(err),
+      onSttError: (err) => setSttError(err),
+    });
+
+    transportRef.current = transport;
+    return () => {
+      transport.destroy();
+      transportRef.current = null;
+    };
+  }, []);
+
+  // Connect WebSocket for telemetry/streamed events
   useEffect(() => {
     if (!subdomain) return;
-
     assistantWebSocket.connect(
       subdomain,
       undefined,
       undefined,
-      // onTranscript:
       ({ text, isFinal, error }) => {
         if (error) {
           setSttError(error);
@@ -665,32 +1071,43 @@ export function useVoiceSalesman(subdomain: string) {
           setIsTranscribing(false);
           setPartialTranscript("");
           setFinalTranscript(text.trim());
-          handleUserSpeechRef.current(text.trim());
+          handleTranscriptInputRef.current(text.trim(), true);
         } else if (!isFinal) {
           setPartialTranscript(text);
         }
       },
-      // onTTSAudio:
-      (chunk: TTSAudioChunk) => {
-        // Enqueue or handle streaming chunks if WebSocket streaming TTS is active
-      },
-      // onTTSEvent:
+      (_chunk: TTSAudioChunk) => {},
       (event) => {
-        if (event.type === "started") {
-          setIsSpeaking(true);
-        } else if (event.type === "cancelled" || event.type === "error") {
-          setIsSpeaking(false);
-        }
+        if (event.type === "started") setIsSpeaking(true);
+        else if (event.type === "cancelled" || event.type === "error") setIsSpeaking(false);
       },
-      // onTurnEvent:
       (turnEvent) => {
-        if (turnEvent.type === "started") {
-          setIsUserSpeaking(true);
-        } else if (turnEvent.type === "completed") {
-          setIsUserSpeaking(false);
+        if (turnEvent.type === "started") setIsUserSpeaking(true);
+        else if (turnEvent.type === "completed") {
+          if (scrollFallbackTimerRef.current) {
+      clearTimeout(scrollFallbackTimerRef.current);
+      scrollFallbackTimerRef.current = null;
+    }
+    pendingScrollTargetRef.current = null;
+    if (typeof window !== "undefined") {
+      try {
+        window.dispatchEvent(new CustomEvent("salesman:cancel_actions"));
+      } catch {}
+    }
+    setIsUserSpeaking(false);
           setIsTranscribing(true);
         } else if (turnEvent.type === "cancelled") {
-          setIsUserSpeaking(false);
+          if (scrollFallbackTimerRef.current) {
+      clearTimeout(scrollFallbackTimerRef.current);
+      scrollFallbackTimerRef.current = null;
+    }
+    pendingScrollTargetRef.current = null;
+    if (typeof window !== "undefined") {
+      try {
+        window.dispatchEvent(new CustomEvent("salesman:cancel_actions"));
+      } catch {}
+    }
+    setIsUserSpeaking(false);
           setIsTranscribing(false);
         }
       }
@@ -702,22 +1119,50 @@ export function useVoiceSalesman(subdomain: string) {
     };
   }, [subdomain]);
 
-  // 7. Initial Welcome Greeting & User Interaction Handler (Runs ONCE on mount)
+  // Initial welcome greeting + first user interaction audio unlock
   useEffect(() => {
     if (typeof window === "undefined" || !subdomain) return;
-
     let isMounted = true;
+    const activeSid = assistantWebSocket.getSessionId() || fallbackSessionIdRef.current;
 
-    // Fetch welcome message from backend
+    // Start mic immediately & trigger short optimistic welcome within 700ms if backend /welcome hasn't arrived
+    if (autoListenRef.current && !isMutedRef.current) {
+      transportRef.current?.startListening(langRef.current);
+    }
+    const quickWelcomeTimer = setTimeout(() => {
+      if (!isMounted || welcomePlayedRef.current || welcomeDismissedRef.current) return;
+      welcomePlayedRef.current = true;
+      const quickMsg =
+        langRef.current === "en-US"
+          ? "Assalam-o-Alaikum! Welcome. May I know your name?"
+          : "Assalam-o-Alaikum! Main aap ka salesman hoon. Aap ka naam kya hai?";
+      const quickTts =
+        langRef.current === "en-US"
+          ? quickMsg
+          : "السلام علیکم! میں آپ کا سیلز مین ہوں۔ آپ کا نام کیا ہے؟";
+      welcomeMessageRef.current = quickMsg;
+      setSalesmanReply(quickMsg);
+      playSpeechRef.current(quickMsg, undefined, quickTts);
+    }, 700);
+
     api
-      .get(`/assistant/public/${subdomain}/welcome?language=${langRef.current}`)
+      .get(
+        `/assistant/public/${subdomain}/welcome?language=${langRef.current}&session_id=${encodeURIComponent(
+          activeSid
+        )}`
+      )
       .then((res) => {
         if (!isMounted) return;
+        clearTimeout(quickWelcomeTimer);
         if (res.data.salesman_name) {
-          setSalesmanName(res.data.salesman_name);
+          setSalesmanName(formatSalesmanName(res.data.salesman_name, "Salesman"));
+        }
+        if (res.data.voice && !preferredVoicesRef.current) {
+          lockedVoiceRef.current = res.data.voice;
         }
         if (res.data.salesman_gender) {
-          const cleanGender = res.data.salesman_gender.toLowerCase().trim() === "female" ? "female" : "male";
+          const cleanGender =
+            res.data.salesman_gender.toLowerCase().trim() === "female" ? "female" : "male";
           setSalesmanGender(cleanGender);
           salesmanGenderRef.current = cleanGender;
           try {
@@ -726,80 +1171,78 @@ export function useVoiceSalesman(subdomain: string) {
         }
         const welcome =
           res.data.reply ||
-          "Assalam-o-Alaikum! Welcome to our store. I am your personal AI sales assistant. How can I help you today?";
+          "Assalam-o-Alaikum! Aap ka naam kya hai?";
         const spoken = res.data.spoken_text || welcome;
+        const ttsText = res.data.tts_text || undefined;
         const audioUrl = res.data.audio_url;
 
         welcomeMessageRef.current = spoken;
         welcomeAudioUrlRef.current = audioUrl;
         setSalesmanReply(welcome);
 
-        // Play welcome speech once on initial load
-        if (!welcomePlayedRef.current) {
+        if (!welcomePlayedRef.current && !welcomeDismissedRef.current) {
           welcomePlayedRef.current = true;
-          playSpeechRef.current(spoken, audioUrl);
+          playSpeechRef.current(spoken, audioUrl ?? null, ttsText);
         }
       })
       .catch((err) => {
-        console.warn("[VoiceSalesman] Failed to load welcome:", err);
+        console.warn("[Voice][Welcome] Greeting fetch failed:", err);
+        clearTimeout(quickWelcomeTimer);
+        if (!isMounted) return;
+        const fallback =
+          "Assalam-o-Alaikum! Aap ka naam kya hai?";
+        welcomeMessageRef.current = fallback;
+        setSalesmanReply(fallback);
+        if (!welcomePlayedRef.current && !welcomeDismissedRef.current) {
+          welcomePlayedRef.current = true;
+          playSpeechRef.current(fallback);
+        }
       });
 
-    // If browser blocks autoplay, unlock on the first user interaction
     const handleFirstInteraction = () => {
-      window.removeEventListener("pointerdown", handleFirstInteraction);
-      window.removeEventListener("click", handleFirstInteraction);
-      window.removeEventListener("keydown", handleFirstInteraction);
-
-      initAudioHardwareConstraints();
-
-      if (!welcomePlayedRef.current && welcomeMessageRef.current) {
+      void transportRef.current?.initAudioConstraints();
+      if (!welcomePlayedRef.current && !welcomeDismissedRef.current && welcomeMessageRef.current) {
         welcomePlayedRef.current = true;
         playSpeechRef.current(welcomeMessageRef.current, welcomeAudioUrlRef.current);
-      } else if (!isSpeakingRef.current && autoListenRef.current) {
-        startRecognitionRef.current();
+      } else if (!isSpeakingRef.current && autoListenRef.current && !isMutedRef.current) {
+        transportRef.current?.startListening(langRef.current);
       }
     };
 
     window.addEventListener("pointerdown", handleFirstInteraction, { once: true });
     window.addEventListener("click", handleFirstInteraction, { once: true });
     window.addEventListener("keydown", handleFirstInteraction, { once: true });
+    window.addEventListener("touchstart", handleFirstInteraction, { once: true });
 
     return () => {
       isMounted = false;
       window.removeEventListener("pointerdown", handleFirstInteraction);
       window.removeEventListener("click", handleFirstInteraction);
       window.removeEventListener("keydown", handleFirstInteraction);
+      window.removeEventListener("touchstart", handleFirstInteraction);
+      if (chatWatchdogRef.current) clearTimeout(chatWatchdogRef.current);
       stopAllAudioRef.current();
-      if (recognitionRef.current) {
-        try {
-          isAbortingIntentionallyRef.current = true;
-          recognitionRef.current.abort();
-        } catch {}
-      }
-      if (audioStreamRef.current) {
-        try {
-          audioStreamRef.current.getTracks().forEach((track) => track.stop());
-        } catch {}
-        audioStreamRef.current = null;
-      }
     };
   }, [subdomain]);
 
-  // 8. Public Manual Controls
   const toggleMic = () => {
     if (isListening) {
       autoListenRef.current = false;
-      if (recognitionRef.current) {
-        try {
-          isAbortingIntentionallyRef.current = true;
-          recognitionRef.current.abort();
-        } catch {}
-      }
+      transportRef.current?.stopListening();
       setIsListening(false);
-      setIsUserSpeaking(false);
+      if (scrollFallbackTimerRef.current) {
+      clearTimeout(scrollFallbackTimerRef.current);
+      scrollFallbackTimerRef.current = null;
+    }
+    pendingScrollTargetRef.current = null;
+    if (typeof window !== "undefined") {
+      try {
+        window.dispatchEvent(new CustomEvent("salesman:cancel_actions"));
+      } catch {}
+    }
+    setIsUserSpeaking(false);
     } else {
-      autoListenRef.current = true;
-      startRecognition();
+      startMic();
     }
   };
 
@@ -816,14 +1259,34 @@ export function useVoiceSalesman(subdomain: string) {
     }
   };
 
+  const unlockAudioAndListen = useCallback(() => {
+    void transportRef.current?.initAudioConstraints();
+    setAutoplayBlocked(false);
+    if (!welcomePlayedRef.current && !welcomeDismissedRef.current && welcomeMessageRef.current) {
+      welcomePlayedRef.current = true;
+      playSpeechRef.current(welcomeMessageRef.current, welcomeAudioUrlRef.current);
+    } else if (!isSpeakingRef.current && autoListenRef.current) {
+      startMic();
+    }
+  }, [startMic]);
+
+  const markWelcomeDismissed = useCallback(() => {
+    welcomeDismissedRef.current = true;
+    welcomePlayedRef.current = true;
+  }, []);
+
   return {
     isListening,
     isSpeaking,
     isUserSpeaking,
     isSideTalk,
     isWaiting,
+    isStopped,
     isMuted,
     isTranscribing,
+    isHandlingChat,
+    autoplayBlocked,
+    detectedCustomerName,
     salesmanName,
     salesmanGender,
     currentText,
@@ -834,9 +1297,15 @@ export function useVoiceSalesman(subdomain: string) {
     salesmanReply,
     lang,
     setLang,
+    startMic,
     toggleMic,
     toggleMute,
     stopSpeaking,
+    resumeFromStop,
+    greetWithName,
+    sendTextMessage,
     triggerManualWelcome,
+    unlockAudioAndListen,
+    markWelcomeDismissed,
   };
 }

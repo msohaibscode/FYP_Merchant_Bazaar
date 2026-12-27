@@ -15,6 +15,7 @@ from app.models import (  # noqa: F401
     User,
     Store,
     StoreSettings,
+    StoreKnowledge,
     Category,
     Product,
     ProductImage,

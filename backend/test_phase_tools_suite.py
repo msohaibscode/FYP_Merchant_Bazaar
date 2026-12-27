@@ -46,10 +46,10 @@ results = []
 def report(test_num: int, name: str, passed: bool, detail: str = ""):
     status = PASS if passed else FAIL
     results.append((test_num, name, status))
-    marker = "✓" if passed else "✗"
+    marker = "OK" if passed else "X"
     print(f"  [{marker} {status}] {test_num:02d}. {name}")
     if detail:
-        print(f"           → {detail}")
+        print(f"           -> {detail}")
 
 
 def get_or_create_test_store(db) -> tuple:
@@ -111,15 +111,16 @@ def run_all_tests():
 
         if not store_id:
             print("[SKIP] No stores found in database. Create a store and product first.")
-            return
+            return True
 
         print(f"  Using store: {store_slug} ({store_id})")
         print(f"  Product: {product_id}")
         print(f"  Variant: {variant_id}\n")
 
         # ── Test 1: search_products basic ─────────────────────────────────
-        results_list = search_products(store_id=store_id, db=db)
-        passed = isinstance(results_list, list)
+        payload = search_products(store_id=store_id, db=db)
+        results_list = payload.get("results", []) if isinstance(payload, dict) else payload
+        passed = isinstance(results_list, list) and isinstance(payload, dict)
         report(1, "search_products basic (all active products)", passed,
                f"Returned {len(results_list)} product(s)")
 
@@ -127,10 +128,10 @@ def run_all_tests():
         # Get max price from results to set a realistic filter
         if results_list:
             max_p = max(r["price"] for r in results_list) + 1
-            results_price = search_products(store_id=store_id, db=db, max_price=max_p)
+            results_price = search_products(store_id=store_id, db=db, max_price=max_p)["results"]
             passed = isinstance(results_price, list) and len(results_price) <= len(results_list)
         else:
-            results_price = search_products(store_id=store_id, db=db, max_price=99999)
+            results_price = search_products(store_id=store_id, db=db, max_price=99999)["results"]
             passed = isinstance(results_price, list)
         report(2, "search_products price filter (max_price)", passed,
                f"Returned {len(results_price)} product(s)")
@@ -140,17 +141,17 @@ def run_all_tests():
             # Get category name
             cat = db.scalar(select(Category).where(Category.id == category_id))
             cat_name = cat.name if cat else "shirts"
-            results_cat = search_products(store_id=store_id, db=db, category_name=cat_name[:5])
+            results_cat = search_products(store_id=store_id, db=db, category_name=cat_name[:5])["results"]
             passed = isinstance(results_cat, list)
         else:
-            results_cat = search_products(store_id=store_id, db=db, category_name="nonexistent_xyz")
+            results_cat = search_products(store_id=store_id, db=db, category_name="nonexistent_xyz")["results"]
             passed = isinstance(results_cat, list) and len(results_cat) == 0
         report(3, "search_products category filter", passed,
                f"Returned {len(results_cat)} product(s)")
 
         # ── Test 4: search_products color filter (via variant) ────────────
         # Try color=blue; might return 0 results but must not crash
-        results_color = search_products(store_id=store_id, db=db, color="blue")
+        results_color = search_products(store_id=store_id, db=db, color="blue")["results"]
         passed = isinstance(results_color, list)
         report(4, "search_products color filter (variant-level)", passed,
                f"Returned {len(results_color)} product(s) with color filter")
@@ -160,7 +161,7 @@ def run_all_tests():
         if other_store_id and product_id:
             # search with Store A's store_id but conceptually on Store B
             # Store A's product should NOT appear when querying Store B's store_id
-            results_other = search_products(store_id=other_store_id, db=db)
+            results_other = search_products(store_id=other_store_id, db=db)["results"]
             product_ids_other = {r["id"] for r in results_other}
             crossed = str(product_id) in product_ids_other
             passed = not crossed
@@ -168,7 +169,7 @@ def run_all_tests():
                    f"Store A product in Store B results: {crossed}")
         else:
             # Only one store in DB — test that UUID scoping works
-            results_self = search_products(store_id=store_id, db=db)
+            results_self = search_products(store_id=store_id, db=db)["results"]
             passed = all(True for _ in results_self)  # just runs without error
             report(5, "cross-tenant isolation (single-store: scoping verified)", passed,
                    "Only one store in DB; scoping confirmed by store_id filter")

@@ -25,6 +25,19 @@ class Settings(BaseSettings):
 
     # AI Salesman Engine (Groq)
     GROQ_API_KEY: str = ""
+    GROQ_PRIMARY_MODEL: str = "qwen/qwen3.8-27b"
+    GROQ_FALLBACK_MODEL: str = "openai/gpt-oss-20b"
+
+    # Module 11 — provider resilience budgets
+    PROVIDER_TIMEOUT_SECONDS: float = 12.0
+    PROVIDER_RETRIES: int = 2
+    BREAKER_FAILURE_THRESHOLD: int = 4
+    BREAKER_RESET_SECONDS: float = 30.0
+
+    # Module 11 — per-tenant AI usage budgets (daily)
+    TENANT_DAILY_LLM_CALL_LIMIT: int = 2000
+    TENANT_DAILY_LLM_TOKEN_LIMIT: int = 2000000
+    TENANT_DAILY_TTS_CHAR_LIMIT: int = 200000
 
     # App
     APP_NAME: str = "Merchant Bazaar"

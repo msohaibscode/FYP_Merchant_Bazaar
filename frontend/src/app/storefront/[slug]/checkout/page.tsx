@@ -1,10 +1,11 @@
-"use client";
+﻿"use client";
 
 import React, { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { CartProvider, useCart } from "@/context/CartContext";
 import api from "@/lib/api";
+import SalesmanWidget from "@/components/assistant/SalesmanWidget";
 
 function CheckoutContent({ slug }: { slug: string }) {
   const router = useRouter();
@@ -33,7 +34,7 @@ function CheckoutContent({ slug }: { slug: string }) {
       .catch(() => {});
   }, [slug]);
 
-  // ── Voice Pre-Fill Bridge ────────────────────────────────────────────────
+  // â”€â”€ Voice Pre-Fill Bridge â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   // Listens for salesman:action events dispatched by useVoiceSalesman.ts.
   // Pre-fills checkout form fields with voice-collected data.
   //
@@ -41,7 +42,7 @@ function CheckoutContent({ slug }: { slug: string }) {
   //   - Only pre-fills text fields (name, email, phone, address).
   //   - Does NOT submit the form automatically.
   //   - Customer can manually edit any pre-filled field at any time.
-  //   - Manual edits are always preserved — voice never overwrites newer manual input.
+  //   - Manual edits are always preserved â€” voice never overwrites newer manual input.
   //   - No authentication credentials or payment data accepted via this event.
   useEffect(() => {
     const handleVoiceAction = (event: Event) => {
@@ -63,14 +64,11 @@ function CheckoutContent({ slug }: { slug: string }) {
           setVoiceFillActive(true);
         }
         // Phone: use the raw stored value (not the masked display version)
-        const rawPhone = summary.customer_phone_raw || summary.customer_phone_masked || "";
+        const rawPhone = String(summary.customer_phone_raw || "");
         if (rawPhone && !customerPhone) {
-          // Strip mask characters, keep digits
-          const digits = rawPhone.replace(/\*/g, "").trim();
-          if (digits.length >= 4) {
-            // Don't pre-fill masked phone — customer must type or backend has it
-            // We only pre-fill if the summary includes the raw phone
-          }
+          // Pre-fill only from the backend-verified raw phone; never from the
+          // masked display value. Manual edits always win over voice input.
+          setCustomerPhone(rawPhone);
           setVoiceFillActive(true);
         }
         if (summary.delivery_address && !deliveryAddress) {
@@ -79,7 +77,7 @@ function CheckoutContent({ slug }: { slug: string }) {
         }
       }
 
-      // order_placed: order was submitted by voice — navigate to confirmation
+      // order_placed: order was submitted by voice â€” navigate to confirmation
       if (action.action === "order_placed" && action.order_id) {
         clearCart();
         router.push(`/storefront/${slug}/order-confirmed?orderId=${action.order_id}`);
@@ -174,7 +172,7 @@ function CheckoutContent({ slug }: { slug: string }) {
           </div>
         )}
 
-        {/* Voice Pre-Fill Notice — shown when AI has filled any field */}
+        {/* Voice Pre-Fill Notice â€” shown when AI has filled any field */}
         {voiceFillActive && (
           <div style={{
             background: "#f0fdf4",
@@ -189,7 +187,7 @@ function CheckoutContent({ slug }: { slug: string }) {
             alignItems: "center",
             gap: "8px",
           }}>
-            <span>🎙️</span>
+            <span>ðŸŽ™ï¸</span>
             <span>
               AI Salesman has pre-filled some fields from your voice conversation.
               Please review and edit any details before placing your order.
@@ -278,7 +276,7 @@ function CheckoutContent({ slug }: { slug: string }) {
               gap: "0.75rem",
               marginBottom: "1.5rem"
             }}>
-              <span style={{ fontSize: "1.2rem" }}>💵</span>
+              <span style={{ fontSize: "1.2rem" }}>ðŸ’µ</span>
               <div>
                 <div style={{ fontWeight: 700, fontSize: "0.9rem", color: "#111827" }}>Cash on Delivery (COD)</div>
                 <div style={{ fontSize: "0.775rem", color: "#4b5563" }}>Pay with cash when your package is delivered to your doorstep.</div>
@@ -301,7 +299,7 @@ function CheckoutContent({ slug }: { slug: string }) {
                 boxShadow: "0 2px 4px rgba(0,0,0,0.1)"
               }}
             >
-              {submitting ? "Placing Order..." : `Place Order — PKR ${totalAmount.toLocaleString()}`}
+              {submitting ? "Placing Order..." : `Place Order â€” PKR ${totalAmount.toLocaleString()}`}
             </button>
           </form>
 
@@ -379,6 +377,8 @@ function CheckoutContent({ slug }: { slug: string }) {
           </div>
         </div>
       </main>
+      {/* AI Voice Salesman stays available on checkout for voice-assisted form filling */}
+      <SalesmanWidget subdomain={slug} storeName={storeName || "Store"} primaryColor={primaryColor} />
     </div>
   );
 }

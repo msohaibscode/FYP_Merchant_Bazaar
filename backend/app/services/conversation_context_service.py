@@ -11,34 +11,75 @@ from enum import Enum
 logger = logging.getLogger("conversation_context_service")
 
 CUSTOMER_NAME_PATTERNS = [
-    re.compile(r"(?:mera\s+naam|naam\s+hai|my\s+name\s+is|i\s+am|main\s+hoon)\s+([A-Za-z]+)", re.IGNORECASE),
-    re.compile(r"^([A-Za-z]+)\s+mera\s+naam", re.IGNORECASE),
+    re.compile(r"(?:mera\s+naa?m|naa?m\s+hai|my\s+name\s+is|my\s+name's|call\s+me|this\s+is|my\s*self|i\s+am|i'm|main\s+hoon)\s+([A-Za-z]+(?:\s+[A-Za-z]+)?)", re.IGNORECASE),
+    re.compile(r"\bmain\s+([A-Za-z]+(?:\s+[A-Za-z]+)?)\s+hoon\b", re.IGNORECASE),
+    re.compile(r"^([A-Za-z]+)\s+mera\s+naa?m", re.IGNORECASE),
+    # Urdu Perso-Arabic script patterns (SpeechRecognition ur-PK output)
+    re.compile(r"(?:میرا\s+نام|نام\s+ہے)\s+([\u0600-\u06FF]+(?:\s+[\u0600-\u06FF]+)?)\s*(?:ہے|$)"),
+    re.compile(r"(?:^|\s)میں\s+([\u0600-\u06FF]+(?:\s+[\u0600-\u06FF]+)?)\s+ہوں(?:\s|$)"),
 ]
 
 COMMON_NON_NAMES = {
-    "hello", "hi", "suno", "bhai", "haan", "nahi", "no", "yes", "theek", "ok", "okay",
-    "kya", "kaise", "wait", "ruko", "stop", "chup", "good", "morning", "sir", "madam",
-    "please", "kindly", "shukriya", "thanks", "thank", "you", "store", "price", "rate",
+    "hello", "hi", "hey", "suno", "bhai", "haan", "han", "hanji", "ji", "nahi", "no", "yes",
+    "theek", "ok", "okay", "kya", "kaise", "wait", "ruko", "stop", "chup", "good", "morning",
+    "evening", "afternoon", "sir", "madam", "maam", "sahab", "saab", "please", "kindly", "shukriya", "thanks",
+    "thank", "you", "store", "shop", "price", "rate", "shirt", "shirts", "suit", "suits",
+    "dress", "dresses", "kurta", "shoes", "bag", "bags", "product", "products", "catalog",
+    "collection", "looking", "interested", "shopping", "browsing", "want", "wanting", "buy",
+    "buying", "order", "checkout", "cart", "skip", "start", "dikhao", "chahiye", "lena",
+    "watch", "watches", "ghari", "dupatta", "headphones", "earbuds", "running", "sandals",
+    "bottle", "perfume", "book", "karo", "show", "sab", "saari", "cheezein", "aur", "kuch",
+    "item", "items", "category", "blue", "black", "gold", "silver", "ladies",
+    "assalam", "alaikum", "salam", "walaikum", "welcome", "help", "madad",
+    "hai", "hain", "hoon", "hu", "ho", "naam", "nam",
+    "السلام", "علیکم", "سلام", "جی", "ہاں", "نہیں", "ہیلو", "شکریہ", "مدد",
+    "شرٹ", "سوٹ", "قیمت", "اسٹور", "شاپنگ", "ہے", "ہیں", "ہوں", "میرا", "نام", "میں",
+    "گھڑی", "واچ", "دکھاؤ",
 }
 
+_GREETING_PREFIX_RE = re.compile(
+    r"^(?:assalam[- ]?o[- ]?alaikum|walaikum\s+assalam|salam|hello|hi|hey|ji|haan\s*ji|han\s*ji|السلام\s*علیکم|وعلیکم\s*السلام|سلام|ہیلو|جی)\b[\s,!.\u060C\u06D4]*",
+    re.IGNORECASE,
+)
 
-def extract_customer_name(text: str, previous_messages: List["ConversationMessage"]) -> Optional[str]:
+
+def extract_customer_name(
+    text: str,
+    previous_messages: List["ConversationMessage"],
+    is_welcome_turn: bool = False,
+) -> Optional[str]:
     text_clean = text.strip()
-    for pat in CUSTOMER_NAME_PATTERNS:
-        match = pat.search(text_clean)
-        if match:
-            candidate = match.group(1).strip()
-            if candidate.lower() not in COMMON_NON_NAMES and len(candidate) >= 3:
-                return candidate.capitalize()
+    stripped = _GREETING_PREFIX_RE.sub("", text_clean).strip()
+    candidates_text = [stripped, text_clean] if stripped and stripped != text_clean else [text_clean]
 
-    if previous_messages:
+    for candidate_text in candidates_text:
+        for pat in CUSTOMER_NAME_PATTERNS:
+            match = pat.search(candidate_text)
+            if match:
+                words = [
+                    w for w in match.group(1).strip().split()
+                    if w.isalpha() and w.lower() not in COMMON_NON_NAMES
+                ][:2]
+                if words and len(words[0]) >= 2:
+                    return " ".join(w.capitalize() if w.isascii() else w for w in words)
+
+    asked_for_name = is_welcome_turn
+    if not asked_for_name and previous_messages:
         last_asst = next((m for m in reversed(previous_messages) if m.role == MessageRole.ASSISTANT), None)
-        if last_asst and any(w in last_asst.content.lower() for w in ["naam", "name"]):
-            tokens = text_clean.split()
-            if 1 <= len(tokens) <= 2:
-                candidate = tokens[0]
-                if candidate.isalpha() and candidate.lower() not in COMMON_NON_NAMES and len(candidate) >= 3:
-                    return " ".join(t.capitalize() for t in tokens if t.isalpha())
+        if last_asst and any(w in last_asst.content.lower() for w in ["naam", "name", "نام"]):
+            asked_for_name = True
+
+    if asked_for_name and stripped:
+        cleaned_tokens = re.sub(r"[^A-Za-z\u0600-\u06FF\s]", " ", stripped).split()
+        # Strip leading/trailing filler words so "Arsalan hai" or "Ji Arsalan bhai" -> ["Arsalan"]
+        while cleaned_tokens and cleaned_tokens[0].lower() in COMMON_NON_NAMES:
+            cleaned_tokens.pop(0)
+        while cleaned_tokens and cleaned_tokens[-1].lower() in COMMON_NON_NAMES:
+            cleaned_tokens.pop()
+        tokens = [t for t in cleaned_tokens if t]
+        if 1 <= len(tokens) <= 3:
+            if all(t.isalpha() and len(t) >= 2 and t.lower() not in COMMON_NON_NAMES for t in tokens):
+                return " ".join(t.capitalize() if t.isascii() else t for t in tokens)
     return None
 
 
@@ -219,7 +260,12 @@ class ConversationContextService:
 
         # Name Extraction: Learn customer's name when they state it
         if not ctx.customer_name:
-            extracted_name = extract_customer_name(clean_content, ctx.messages[:-1])
+            is_welcome_turn = len(ctx.messages) <= 1
+            extracted_name = extract_customer_name(
+                clean_content,
+                ctx.messages[:-1],
+                is_welcome_turn=is_welcome_turn,
+            )
             if extracted_name:
                 ctx.customer_name = extracted_name
                 logger.info(f"[ConversationContext] Recognized customer name '{extracted_name}' for session {session_id}")

@@ -1,6 +1,10 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from sqlalchemy import text
 from app.config import settings
+from app.database import SessionLocal
+from app.services import provider_resilience, usage_monitor
 
 app = FastAPI(
     title=settings.APP_NAME,
@@ -16,6 +20,9 @@ app.add_middleware(
     allow_origins=[
         settings.FRONTEND_URL,
         "http://localhost:3000",
+        "http://localhost:3001",
+        "http://127.0.0.1:3000",
+        "http://127.0.0.1:3001",
     ],
     allow_credentials=True,
     allow_methods=["*"],
@@ -25,7 +32,46 @@ app.add_middleware(
 
 @app.get("/api/health", tags=["Health"])
 def health_check():
-    return {"status": "ok", "app": settings.APP_NAME}
+    """Liveness: process is up. AI provider states are reported, never fatal."""
+    return {
+        "status": "ok",
+        "app": settings.APP_NAME,
+        "providers": provider_resilience.registry.snapshot(),
+        "ai_usage_platform": usage_monitor.snapshot(usage_monitor.PLATFORM_TENANT),
+    }
+
+
+@app.get("/api/health/ready", tags=["Health"])
+def readiness_check():
+    """
+    Readiness: verifies the authoritative commerce database only.
+    AI dependencies degrade gracefully (text/manual shopping) and therefore
+    never mark the storefront unready.
+    """
+    db = None
+    db_ok = True
+    db_error = "none"
+    try:
+        db = SessionLocal()
+        db.execute(text("SELECT 1"))
+    except Exception as exc:
+        db_ok = False
+        db_error = type(exc).__name__
+    finally:
+        if db is not None:
+            try:
+                db.close()
+            except Exception:
+                pass
+
+    payload = {
+        "status": "ready" if db_ok else "degraded",
+        "database": {"ok": db_ok, "error": db_error},
+        "providers": provider_resilience.registry.snapshot(),
+    }
+    if not db_ok:
+        return JSONResponse(status_code=503, content=payload)
+    return payload
 
 
 # Routers
