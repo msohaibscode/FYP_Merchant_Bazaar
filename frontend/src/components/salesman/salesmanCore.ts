@@ -78,6 +78,24 @@ export function formatCoreSalesmanName(raw?: string | null, fallback = DEFAULT_S
     .join(" ");
 }
 
+const MANUAL_SHOPPING_PATTERNS: RegExp[] = [
+  /\bmanual\s*shopping(?:\s+karni\s+hai)?\b/i,
+  /\bmanual\s*mode\b/i,
+  /\b(?:main\s+)?khud\s+(?:dekh\s*(?:loonga|lunga|loongi|lungi|leta\s+hoon|leti\s+hoon)|shop(?:ping)?\s*(?:kar\s*(?:loonga|lunga|karni))?)\b/i,
+  /\b(?:self\s*shop|browse\s*(?:manually|on\s*my\s*own)|no\s*salesman|close\s*(?:assistant|salesman))\b/i,
+  /(?:مینوئل\s*شاپنگ|خود\s*شاپنگ|خود\s*دیکھ\s*لوں|آپ\s*کی\s*ضرورت\s*نہیں)/,
+];
+
+/**
+ * Shared intent check across BOTH adapters: detects explicit manual-shopping
+ * phrases ("manual shopping karni hai", "khud shopping", etc.) in Roman Urdu, English, and Urdu script.
+ */
+export function isManualShoppingCommand(text: string): boolean {
+  const clean = (text || "").trim();
+  if (!clean) return false;
+  return MANUAL_SHOPPING_PATTERNS.some((re) => re.test(clean));
+}
+
 export function resolveFrontendPersona(
   gender?: string | null,
   salesmanName?: string | null,

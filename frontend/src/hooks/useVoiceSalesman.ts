@@ -10,6 +10,7 @@ import {
 } from "@/services/voiceTransport";
 import {
   DEFAULT_SALESMAN_NAME,
+  isManualShoppingCommand,
   resolveFrontendPersona,
 } from "@/components/salesman/salesmanCore";
 import {
@@ -17,6 +18,7 @@ import {
   formatSalesmanName,
   isSemanticStopCommand,
   isWakeOrResumeCommand,
+  welcomeGreetedKey,
 } from "@/components/salesman/salesmanState";
 
 interface ChatMessage {
@@ -64,8 +66,10 @@ export function isHoldOrStopCommand(text: string): boolean {
 }
 
 export interface UseVoiceSalesmanOptions {
+  salesmanName?: string;
   preferredVoices?: { urdu: string; english: string } | null;
   onCustomerNameDetected?: (name: string) => void;
+  onManualShoppingRequested?: () => void;
   onCorePayload?: (data: any) => void;
   isWelcomeStage?: boolean;
 }
@@ -83,7 +87,8 @@ export function useVoiceSalesman(subdomain: string, options?: UseVoiceSalesmanOp
   const [isStopped, setIsStopped] = useState(false);
   const [autoplayBlocked, setAutoplayBlocked] = useState(false);
   const [detectedCustomerName, setDetectedCustomerName] = useState<string | null>(null);
-  const [salesmanName, setSalesmanName] = useState(DEFAULT_SALESMAN_NAME);
+  const initialSalesmanName = formatSalesmanName(options?.salesmanName, DEFAULT_SALESMAN_NAME);
+  const [salesmanName, setSalesmanName] = useState(initialSalesmanName);
   const [salesmanGender, setSalesmanGender] = useState<"male" | "female">(() => {
     if (typeof window !== "undefined") {
       const saved = localStorage.getItem(`mb_salesman_gender_${subdomain}`);
@@ -99,7 +104,7 @@ export function useVoiceSalesman(subdomain: string, options?: UseVoiceSalesmanOp
   const [sttError, setSttError] = useState("");
 
   const [salesmanReply, setSalesmanReply] = useState(
-    "Assalam-o-Alaikum! Main aap ka salesman hoon. Aap ka naam kya hai?"
+    `Assalam-o-Alaikum! Main ${initialSalesmanName} hoon. Aap ka naam kya hai?`
   );
   const [lang, setLang] = useState<"ur-PK" | "en-US">("ur-PK");
 
@@ -142,6 +147,9 @@ export function useVoiceSalesman(subdomain: string, options?: UseVoiceSalesmanOp
   } | null>(null);
   const onCustomerNameDetectedRef = useRef<((name: string) => void) | undefined>(
     options?.onCustomerNameDetected
+  );
+  const onManualShoppingRequestedRef = useRef<(() => void) | undefined>(
+    options?.onManualShoppingRequested
   );
   const onCorePayloadRef = useRef<((data: any) => void) | undefined>(
     options?.onCorePayload
@@ -200,6 +208,10 @@ export function useVoiceSalesman(subdomain: string, options?: UseVoiceSalesmanOp
   useEffect(() => {
     onCustomerNameDetectedRef.current = options?.onCustomerNameDetected;
   }, [options?.onCustomerNameDetected]);
+
+  useEffect(() => {
+    onManualShoppingRequestedRef.current = options?.onManualShoppingRequested;
+  }, [options?.onManualShoppingRequested]);
 
   useEffect(() => {
     onCorePayloadRef.current = options?.onCorePayload;
@@ -460,6 +472,17 @@ export function useVoiceSalesman(subdomain: string, options?: UseVoiceSalesmanOp
           return;
         }
         if (trimmed === lastProcessedTextRef.current) return;
+      }
+
+      if (isManualShoppingCommand(trimmed)) {
+        stopAllAudioRef.current();
+        autoListenRef.current = false;
+        transportRef.current?.stopListening();
+        setIsListening(false);
+        setIsTranscribing(false);
+        clearTranscriptState();
+        onManualShoppingRequestedRef.current?.();
+        return;
       }
 
       if (isSemanticStopCommand(trimmed)) {
@@ -801,13 +824,27 @@ export function useVoiceSalesman(subdomain: string, options?: UseVoiceSalesmanOp
   const handleTranscriptInput = useCallback((transcript: string, isFinal: boolean) => {
     if (!transcript) return;
 
+    // -1. Explicit Manual Shopping command ("manual shopping karni hai") in Welcome or Shopping -> exit to full manual mode
+    if (isManualShoppingCommand(transcript)) {
+      console.log("[Voice][ManualShopping] Customer requested manual shopping:", transcript);
+      autoListenRef.current = false;
+      stopAllAudioRef.current();
+      transportRef.current?.stopListening();
+      setIsListening(false);
+      setIsTranscribing(false);
+      clearTranscriptState();
+      onManualShoppingRequestedRef.current?.();
+      return;
+    }
+
     // 0. Welcome-stage single-shot name capture (never fall through to /chat small talk on welcome!)
     if (isWelcomeStageRef.current && !welcomeDismissedRef.current) {
       if (isFinal) {
         const lowerW = transcript.toLowerCase();
+        const activeNameLower = (salesmanNameRef.current || "").toLowerCase();
         const isWelcomeEcho =
           lowerW.includes("aap ka naam kya hai") ||
-          lowerW.includes("main ahamd hoon") ||
+          (activeNameLower && lowerW.includes(`main ${activeNameLower} hoon`)) ||
           lowerW.includes("main aap ka salesman") ||
           (welcomeMessageRef.current && welcomeMessageRef.current.toLowerCase().includes(lowerW));
         if (isWelcomeEcho) {
@@ -1229,26 +1266,18 @@ export function useVoiceSalesman(subdomain: string, options?: UseVoiceSalesmanOp
       return;
     }
 
-    // Start mic immediately & trigger short optimistic welcome within 700ms if backend /welcome hasn't arrived
+    // Single greeting source on first WELCOME load (no double quick-timer race, and refresh during welcome never repeats speech)
     if (autoListenRef.current && !isMutedRef.current) {
       transportRef.current?.startListening(langRef.current);
     }
-    const quickWelcomeTimer = setTimeout(() => {
-      if (!isMounted || welcomePlayedRef.current || welcomeDismissedRef.current || !isWelcomeStageRef.current) return;
-      welcomePlayedRef.current = true;
-      const quickMsg =
-        langRef.current === "en-US"
-          ? "Assalam-o-Alaikum! Welcome. May I know your name?"
-          : "Assalam-o-Alaikum! Main aap ka salesman hoon. Aap ka naam kya hai?";
-      const quickTts =
-        langRef.current === "en-US"
-          ? quickMsg
-          : "السلام علیکم! میں آپ کا سیلز مین ہوں۔ آپ کا نام کیا ہے؟";
-      welcomeMessageRef.current = quickMsg;
-      welcomeTtsTextRef.current = quickTts;
-      setSalesmanReply(quickMsg);
-      playSpeechRef.current(quickMsg, undefined, quickTts);
-    }, 700);
+
+    const alreadyGreetedSession = (() => {
+      try {
+        return sessionStorage.getItem(welcomeGreetedKey(subdomain)) === "1";
+      } catch {
+        return false;
+      }
+    })();
 
     api
       .get(
@@ -1258,7 +1287,6 @@ export function useVoiceSalesman(subdomain: string, options?: UseVoiceSalesmanOp
       )
       .then((res) => {
         if (!isMounted) return;
-        clearTimeout(quickWelcomeTimer);
         if (res.data.salesman_name) {
           setSalesmanName(formatSalesmanName(res.data.salesman_name, DEFAULT_SALESMAN_NAME));
         }
@@ -1286,20 +1314,26 @@ export function useVoiceSalesman(subdomain: string, options?: UseVoiceSalesmanOp
         welcomeAudioUrlRef.current = audioUrl;
         setSalesmanReply(welcome);
 
-        if (!welcomePlayedRef.current && !welcomeDismissedRef.current && isWelcomeStageRef.current) {
+        if (alreadyGreetedSession) {
+          // Refresh during WELCOME: keep greeting text visible without duplicating spoken audio
           welcomePlayedRef.current = true;
+        } else if (!welcomePlayedRef.current && !welcomeDismissedRef.current && isWelcomeStageRef.current) {
+          welcomePlayedRef.current = true;
+          try { sessionStorage.setItem(welcomeGreetedKey(subdomain), "1"); } catch {}
           playSpeechRef.current(spoken, audioUrl ?? null, ttsText);
         }
       })
       .catch((err) => {
         console.warn("[Voice][Welcome] Greeting fetch failed:", err);
-        clearTimeout(quickWelcomeTimer);
         if (!isMounted) return;
         const fallback = "Assalam-o-Alaikum! Aap ka naam kya hai?";
         welcomeMessageRef.current = fallback;
         setSalesmanReply(fallback);
-        if (!welcomePlayedRef.current && !welcomeDismissedRef.current && isWelcomeStageRef.current) {
+        if (alreadyGreetedSession) {
           welcomePlayedRef.current = true;
+        } else if (!welcomePlayedRef.current && !welcomeDismissedRef.current && isWelcomeStageRef.current) {
+          welcomePlayedRef.current = true;
+          try { sessionStorage.setItem(welcomeGreetedKey(subdomain), "1"); } catch {}
           playSpeechRef.current(fallback);
         }
       });
@@ -1336,7 +1370,6 @@ export function useVoiceSalesman(subdomain: string, options?: UseVoiceSalesmanOp
 
     return () => {
       isMounted = false;
-      clearTimeout(quickWelcomeTimer);
       window.removeEventListener("pointerdown", handleFirstInteraction);
       window.removeEventListener("click", handleFirstInteraction);
       window.removeEventListener("keydown", handleFirstInteraction);

@@ -1,17 +1,13 @@
 "use client";
 
-import React from "react";
+import React, { useEffect, useState } from "react";
 import AnimatedSalesmanCharacter from "./AnimatedSalesmanCharacter";
 import type { CharacterAnimation } from "./salesmanState";
 
 /**
- * WelcomeOverlay — Automated Greeting & Voice-Activated Entry
- *
- * Screen shows:
- *  1. Animated character (centered)
- *  2. Agent's warm automated greeting bubble
- *  3. Live voice status (Speaking / Listening for name / Tap to enable audio if blocked)
- *  4. Accessible fallback button: "Start Shopping →"
+ * WelcomeOverlay — Automated Greeting, Name Entry & Manual Shopping Switch
+ * Preserves the full-screen black welcome character across BOTH voice adapters
+ * and fits cleanly on mobile (375px) as well as desktop.
  */
 export default function WelcomeOverlay({
   storeName,
@@ -27,7 +23,11 @@ export default function WelcomeOverlay({
   isTranscribing = false,
   autoplayBlocked = false,
   detectedName = null,
+  showVoiceStartCta = false,
+  voiceConnecting = false,
   onStartShopping,
+  onManualShopping,
+  onStartVoice,
   onUnlockAudio,
 }: {
   storeName: string;
@@ -43,26 +43,43 @@ export default function WelcomeOverlay({
   isTranscribing?: boolean;
   autoplayBlocked?: boolean;
   detectedName?: string | null;
+  showVoiceStartCta?: boolean;
+  voiceConnecting?: boolean;
   onNameSubmitted: (name: string | null, acknowledged: boolean) => void;
   onStartShopping: () => void;
   onEnableVoice: () => void;
+  onManualShopping?: () => void;
+  onStartVoice?: () => void;
   onUnlockAudio?: () => void;
   voiceEnabled: boolean;
 }) {
+  const [isMobile, setIsMobile] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || !window.matchMedia) return;
+    const mq = window.matchMedia("(max-width: 480px)");
+    const apply = () => setIsMobile(mq.matches);
+    apply();
+    mq.addEventListener("change", apply);
+    return () => mq.removeEventListener("change", apply);
+  }, []);
+
   const displaySalesmanName = salesmanName
     ? salesmanName
         .trim()
         .split(/\s+/)
         .map((w) => (/^[a-zA-Z]/.test(w) ? w.charAt(0).toUpperCase() + w.slice(1) : w))
         .join(" ")
-    : "AI Salesman";
+    : "Asad";
   const greeting =
-    replyText && replyText.length > 15
+    replyText && replyText.length > 10
       ? replyText
-      : `Assalam-o-Alaikum! Main ${displaySalesmanName} hoon. Aap ka naam kya hai?`;
+      : `Assalam-o-Alaikum! Main ${displaySalesmanName} hoon, ${storeName} ka salesman. Aap ka naam kya hai?`;
 
   const statusText = detectedName
     ? `Khush amdeed, ${detectedName}! Store khol rahe hain...`
+    : voiceConnecting
+    ? "Connecting voice assistant..."
     : isSpeaking
     ? "Speaking..."
     : isTranscribing
@@ -71,6 +88,8 @@ export default function WelcomeOverlay({
     ? partialTranscript
       ? `Hearing: "${partialTranscript}"`
       : "Listening — please say your name..."
+    : showVoiceStartCta
+    ? "Tap Start Talking to greet & say your name"
     : autoplayBlocked
     ? "Tap anywhere to hear greeting & speak your name"
     : "Connecting voice assistant...";
@@ -79,6 +98,7 @@ export default function WelcomeOverlay({
     <div
       role="dialog"
       aria-label={`${salesmanName} AI Salesman welcome`}
+      data-testid="welcome-overlay"
       onClick={() => {
         if (autoplayBlocked && !isSpeaking && onUnlockAudio) {
           onUnlockAudio();
@@ -93,32 +113,36 @@ export default function WelcomeOverlay({
         flexDirection: "column",
         alignItems: "center",
         justifyContent: "center",
-        padding: "1.5rem",
+        padding: isMobile ? "1rem" : "1.5rem",
+        overflowY: "auto",
+        boxSizing: "border-box",
         fontFamily: "var(--font-geist-sans), sans-serif",
       }}
     >
-      {/* Animated character */}
+      {/* Animated character (scaled cleanly on 375px viewports) */}
       <AnimatedSalesmanCharacter
         state={characterState}
-        size={260}
+        size={isMobile ? 176 : 240}
         primaryColor={primaryColor}
         reducedMotion={reducedMotion}
       />
 
       {/* Agent speech bubble */}
       <div
+        data-testid="welcome-greeting-text"
         style={{
-          marginTop: "1.5rem",
+          marginTop: isMobile ? "0.9rem" : "1.35rem",
           maxWidth: "520px",
           width: "100%",
+          boxSizing: "border-box",
           textAlign: "center",
-          fontSize: "1rem",
-          lineHeight: 1.65,
+          fontSize: isMobile ? "0.92rem" : "1rem",
+          lineHeight: 1.55,
           color: "#f1f5f9",
           background: "rgba(255,255,255,0.07)",
           border: "1px solid rgba(255,255,255,0.14)",
           borderRadius: "16px",
-          padding: "1rem 1.25rem",
+          padding: isMobile ? "0.85rem 1rem" : "1rem 1.25rem",
         }}
       >
         {greeting}
@@ -127,9 +151,10 @@ export default function WelcomeOverlay({
       {/* Live voice status */}
       <div
         aria-live="polite"
+        data-testid="welcome-voice-status"
         style={{
-          marginTop: "0.9rem",
-          fontSize: "0.85rem",
+          marginTop: "0.75rem",
+          fontSize: isMobile ? "0.8rem" : "0.85rem",
           color: detectedName
             ? "#86efac"
             : isListening
@@ -138,35 +163,98 @@ export default function WelcomeOverlay({
             ? "#fde68a"
             : "#cbd5e1",
           textAlign: "center",
-          minHeight: "1.25rem",
+          minHeight: "1.2rem",
+          maxWidth: "100%",
         }}
       >
         {micError || statusText}
       </div>
 
-      {/* Accessible manual fallback button */}
-      <button
-        type="button"
-        onClick={(e) => {
-          e.stopPropagation();
-          onStartShopping();
-        }}
-        autoFocus
+      {/* Action buttons — stacked cleanly and always reachable inside 375px viewport */}
+      <div
         style={{
-          marginTop: "1.1rem",
-          padding: "0.8rem 2.2rem",
-          borderRadius: "10px",
-          border: "1px solid rgba(255,255,255,0.3)",
-          background: "transparent",
-          color: "#f9fafb",
-          fontWeight: 700,
-          fontSize: "1rem",
-          cursor: "pointer",
-          letterSpacing: "0.02em",
+          marginTop: "0.95rem",
+          display: "flex",
+          flexWrap: "wrap",
+          alignItems: "center",
+          justifyContent: "center",
+          gap: "0.6rem",
+          width: "100%",
+          maxWidth: "420px",
         }}
       >
-        Start Shopping →
-      </button>
+        {showVoiceStartCta && onStartVoice && (
+          <button
+            type="button"
+            data-testid="welcome-voice-start-btn"
+            disabled={voiceConnecting}
+            onClick={(e) => {
+              e.stopPropagation();
+              onStartVoice();
+            }}
+            style={{
+              padding: "0.72rem 1.35rem",
+              borderRadius: "10px",
+              border: "none",
+              background: primaryColor,
+              color: "#ffffff",
+              fontWeight: 800,
+              fontSize: "0.92rem",
+              cursor: voiceConnecting ? "wait" : "pointer",
+              opacity: voiceConnecting ? 0.75 : 1,
+            }}
+          >
+            {voiceConnecting ? "Connecting..." : "🎙️ Start Talking"}
+          </button>
+        )}
+
+        <button
+          type="button"
+          data-testid="welcome-start-shopping-btn"
+          onClick={(e) => {
+            e.stopPropagation();
+            onStartShopping();
+          }}
+          autoFocus
+          style={{
+            padding: isMobile ? "0.68rem 1.25rem" : "0.75rem 1.85rem",
+            borderRadius: "10px",
+            border: "1px solid rgba(255,255,255,0.3)",
+            background: "transparent",
+            color: "#f9fafb",
+            fontWeight: 700,
+            fontSize: isMobile ? "0.9rem" : "0.95rem",
+            cursor: "pointer",
+            letterSpacing: "0.02em",
+          }}
+        >
+          Start Shopping →
+        </button>
+      </div>
+
+      {onManualShopping && (
+        <button
+          type="button"
+          data-testid="welcome-manual-btn"
+          onClick={(e) => {
+            e.stopPropagation();
+            onManualShopping();
+          }}
+          style={{
+            marginTop: "0.65rem",
+            padding: "0.42rem 0.9rem",
+            borderRadius: "9999px",
+            border: "1px solid rgba(255,255,255,0.2)",
+            background: "rgba(255,255,255,0.06)",
+            color: "#cbd5e1",
+            fontWeight: 600,
+            fontSize: "0.76rem",
+            cursor: "pointer",
+          }}
+        >
+          Manual Shopping
+        </button>
+      )}
     </div>
   );
 }

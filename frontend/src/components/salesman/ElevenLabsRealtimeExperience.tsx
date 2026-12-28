@@ -5,17 +5,22 @@ import { ConversationProvider, useConversation } from "@elevenlabs/react";
 import api from "@/lib/api";
 import { useReducedMotion } from "@/hooks/useReducedMotion";
 import AnimatedSalesmanCharacter from "./AnimatedSalesmanCharacter";
+import WelcomeOverlay from "./WelcomeOverlay";
 import { ProductMiniCard, OrderCollectionCard } from "./PanelOverlays";
 import { useSalesmanActions } from "./useSalesmanActions";
 import {
   buildCoreClientTools,
   createSalesmanCore,
+  isManualShoppingCommand,
   resolveFrontendPersona,
 } from "./salesmanCore";
 import {
   customerNameKey,
   extractCustomerName,
+  manualModeKey,
   resolveCharacterAnimation,
+  welcomeGreetedKey,
+  welcomeKey,
 } from "./salesmanState";
 
 interface TranscriptLine {
@@ -46,11 +51,41 @@ function ElevenLabsSessionInner({
   const persona = resolveFrontendPersona(salesmanGender, salesmanName);
   const displaySalesmanName = persona.name;
 
-  // Collapsed side icon by default so storefront products remain unobstructed until tapped.
+  // Stage: WELCOME on first load (same black welcome screen), SHOPPING after name/skip/manual
+  const [stage, setStage] = useState<"WELCOME" | "SHOPPING">(() => {
+    if (typeof window === "undefined" || !subdomain) return "WELCOME";
+    try {
+      const savedName = (localStorage.getItem(customerNameKey(subdomain)) || "").trim();
+      if (savedName.length >= 2) {
+        sessionStorage.setItem(welcomeKey(subdomain), "1");
+        return "SHOPPING";
+      }
+      if (sessionStorage.getItem(welcomeKey(subdomain)) === "1") return "SHOPPING";
+      if (sessionStorage.getItem(manualModeKey(subdomain)) === "1") return "SHOPPING";
+    } catch {}
+    return "WELCOME";
+  });
+  const stageRef = useRef<"WELCOME" | "SHOPPING">(stage);
+  useEffect(() => {
+    stageRef.current = stage;
+  }, [stage]);
+
+  // Collapsed side icon by default once inside SHOPPING (or expanded when auto-entering after name)
   const [collapsed, setCollapsed] = useState(true);
   const [isNarrow, setIsNarrow] = useState(false);
   const [paused, setPaused] = useState(false);
-  const [manualMode, setManualMode] = useState(false);
+  const [manualMode, setManualMode] = useState<boolean>(() => {
+    if (typeof window === "undefined" || !subdomain) return false;
+    try {
+      return sessionStorage.getItem(manualModeKey(subdomain)) === "1";
+    } catch {
+      return false;
+    }
+  });
+  const [detectedWelcomeName, setDetectedWelcomeName] = useState<string | null>(null);
+  const [welcomeReply, setWelcomeReply] = useState<string>(
+    `Assalam-o-Alaikum! Main ${displaySalesmanName} hoon, ${storeName} ka salesman. Aap ka naam kya hai?`
+  );
   const [, setLockedCategory] = useState<string | null>(null);
   const [isMuted, setIsMuted] = useState(false);
   const [connecting, setConnecting] = useState(false);
@@ -78,6 +113,9 @@ function ElevenLabsSessionInner({
     };
   }, []);
 
+  const handleCustomerNameCapturedRef = useRef<(name: string) => void>(() => {});
+  const handleManualModeActiveRef = useRef<(enabled: boolean) => void>(() => {});
+
   const core = useMemo(
     () =>
       createSalesmanCore({
@@ -89,7 +127,8 @@ function ElevenLabsSessionInner({
         customerName,
         hooks: {
           onPausedChange: setPaused,
-          onManualModeChange: setManualMode,
+          onManualModeChange: (enabled) => handleManualModeActiveRef.current(enabled),
+          onCustomerNameChange: (name) => handleCustomerNameCapturedRef.current(name),
           onCategoryChange: setLockedCategory,
           onStatusMessage: (msg) => {
             setTranscriptLines((prev) => [
@@ -110,6 +149,23 @@ function ElevenLabsSessionInner({
       }),
     [subdomain, storeName, persona.name, persona.gender, customerName],
   );
+
+  // Sync manual state + initial single greeting emission once per session on WELCOME
+  useEffect(() => {
+    if (manualMode) {
+      core.state.manualMode = true;
+    }
+    if (stageRef.current === "WELCOME" && !manualMode) {
+      try {
+        if (sessionStorage.getItem(welcomeGreetedKey(subdomain)) !== "1") {
+          sessionStorage.setItem(welcomeGreetedKey(subdomain), "1");
+          core.emit("greeting", { salesman_name: persona.name, salesman_gender: persona.gender });
+        }
+      } catch {
+        core.emit("greeting", { salesman_name: persona.name, salesman_gender: persona.gender });
+      }
+    }
+  }, [core, subdomain, persona.name, persona.gender, manualMode]);
 
   const clientTools = useMemo(() => buildCoreClientTools(core), [core]);
 
@@ -141,15 +197,7 @@ function ElevenLabsSessionInner({
       });
       setConnecting(false);
       setErrorText("");
-      core.emit("greeting", { salesman_name: persona.name, salesman_gender: persona.gender });
-      // Remind agent to open with short greeting + ask customer name first & follow gender persona
-      try {
-        if (!resolvedCustomerName) {
-          conversation.sendContextualUpdate(
-            `You are ${displaySalesmanName} (${persona.gender} persona) at ${storeName}. ${persona.personaPromptNote} Start by warmly greeting the customer in Urdu and asking their name first before recommending or opening any product.`
-          );
-        }
-      } catch {}
+      // One greeting source only: NEVER send contextual_update onConnect that repeats greeting/name ask.
     },
     onDisconnect: () => {
       console.log("[ElevenLabs][Session] Disconnected");
@@ -163,19 +211,81 @@ function ElevenLabsSessionInner({
     },
     onMessage: (evt) => {
       if (!evt || typeof evt !== "object") return;
+      if (core.state.manualMode) return;
       const e = evt as { source?: string; message?: string };
       const txt = (e.message || "").trim();
       if (!txt) return;
       const role: "agent" | "user" = e.source === "user" ? "user" : "agent";
+
+      if (role === "user" && isManualShoppingCommand(txt)) {
+        core.emit("manual_mode", { enabled: true, source: "voice" });
+        return;
+      }
+
       setTranscriptLines((prev) => [...prev.slice(-14), { id: `${Date.now()}-${Math.random()}`, role, text: txt }]);
-      if (role === "user" && !core.state.customerName) {
-        const extracted = extractCustomerName(txt, { expectingName: true });
-        if (extracted.kind === "name") {
-          core.emit("name_captured", { customer_name: extracted.value });
+
+      if (role === "agent" && stageRef.current === "WELCOME") {
+        setWelcomeReply(txt);
+      }
+
+      if (role === "user") {
+        if (!core.state.customerName) {
+          const extracted = extractCustomerName(txt, { expectingName: true });
+          if (extracted.kind === "name") {
+            core.emit("name_captured", { customer_name: extracted.value });
+            return;
+          }
+          // Non-name / salam / command during WELCOME -> stay on Welcome and polite re-ask once
+          if (stageRef.current === "WELCOME") {
+            setWelcomeReply("Aap ka naam kya hai sir?");
+          }
         }
       }
     },
   });
+
+  handleCustomerNameCapturedRef.current = (name: string) => {
+    setDetectedWelcomeName(name);
+    if (stageRef.current === "WELCOME") {
+      try { sessionStorage.setItem(welcomeKey(subdomain), "1"); } catch {}
+      setStage("SHOPPING");
+      const narrow = typeof window !== "undefined" && window.innerWidth <= 900;
+      setCollapsed(narrow);
+    }
+  };
+
+  handleManualModeActiveRef.current = (enabled: boolean) => {
+    setManualMode(enabled);
+    if (enabled) {
+      setConnecting(false);
+      setStage("SHOPPING");
+      try {
+        sessionStorage.setItem(welcomeKey(subdomain), "1");
+        sessionStorage.setItem(manualModeKey(subdomain), "1");
+      } catch {}
+      try {
+        conversation.endSession();
+      } catch {}
+    } else {
+      try {
+        sessionStorage.removeItem(manualModeKey(subdomain));
+      } catch {}
+    }
+  };
+
+  const skipWelcome = useCallback(() => {
+    try { sessionStorage.setItem(welcomeKey(subdomain), "1"); } catch {}
+    setStage("SHOPPING");
+  }, [subdomain]);
+
+  const enterManualShopping = useCallback(() => {
+    core.emit("manual_mode", { enabled: true });
+  }, [core]);
+
+  const reactivateFromManual = useCallback(() => {
+    core.emit("resume", {});
+    setCollapsed(false);
+  }, [core]);
 
   const isConnected = conversation.status === "connected";
   const isSpeaking = isConnected && conversation.isSpeaking;
@@ -271,6 +381,75 @@ function ElevenLabsSessionInner({
     : isConnected
     ? "Connected"
     : "Ready";
+
+  /* ── Stage A: Full-screen black Welcome character (parity with pipeline) ── */
+  if (stage === "WELCOME" && !manualMode) {
+    return (
+      <WelcomeOverlay
+        storeName={storeName}
+        salesmanName={displaySalesmanName}
+        replyText={welcomeReply}
+        partialTranscript=""
+        micError={errorText || (micPerm === "denied" ? "Microphone permission denied." : "")}
+        characterState={characterState}
+        primaryColor={primaryColor}
+        reducedMotion={reducedMotion}
+        isListening={isListening}
+        isSpeaking={isSpeaking}
+        isTranscribing={connecting}
+        autoplayBlocked={false}
+        detectedName={detectedWelcomeName}
+        showVoiceStartCta={!isConnected}
+        voiceConnecting={connecting}
+        onNameSubmitted={(name) => {
+          if (name) {
+            core.emit("name_captured", { customer_name: name });
+          } else {
+            skipWelcome();
+          }
+        }}
+        onStartShopping={skipWelcome}
+        onManualShopping={enterManualShopping}
+        onStartVoice={() => void startTalking()}
+        onEnableVoice={() => void startTalking()}
+        voiceEnabled={isConnected}
+      />
+    );
+  }
+
+  /* ── Manual Shopping inactive pill (reactivates ONLY when customer taps) ── */
+  if (manualMode) {
+    return (
+      <button
+        type="button"
+        data-testid="salesman-reactivate-icon"
+        onClick={reactivateFromManual}
+        aria-label="Reactivate AI Salesman"
+        style={{
+          position: "fixed",
+          bottom: isNarrow ? "16px" : "20px",
+          right: isNarrow ? "16px" : "20px",
+          height: isNarrow ? "50px" : "44px",
+          padding: "0 0.95rem",
+          zIndex: 9998,
+          background: primaryColor,
+          color: "#ffffff",
+          border: "none",
+          borderRadius: "9999px",
+          boxShadow: "0 8px 22px rgba(0,0,0,0.22)",
+          cursor: "pointer",
+          display: "flex",
+          alignItems: "center",
+          gap: "0.45rem",
+          fontWeight: 700,
+          fontSize: "0.8rem",
+        }}
+      >
+        <span style={{ fontSize: "1.1rem" }} aria-hidden="true">👨‍💼</span>
+        <span>AI Salesman</span>
+      </button>
+    );
+  }
 
   /* ── Default compact side icon (leaves storefront completely open) ── */
   if (collapsed) {

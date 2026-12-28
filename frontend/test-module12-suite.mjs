@@ -33,7 +33,7 @@ function chk(n, name, passed, detail = "") {
 
 const read = (rel) => fs.readFileSync(path.join(process.cwd(), rel), "utf8");
 
-// ── Load real pure logic module (salesmanState.ts) ──────────────────────────
+// ── Load real pure logic module (salesmanState.ts & salesmanCore.ts) ───────
 const stateSrc = read("src/components/salesman/salesmanState.ts");
 const js = ts.transpileModule(stateSrc, {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: "ES2019" },
@@ -41,7 +41,13 @@ const js = ts.transpileModule(stateSrc, {
 const tmp = path.join(os.tmpdir(), `mb-m12-state-${Date.now()}.cjs`);
 fs.writeFileSync(tmp, js);
 const m = require(tmp);
-fs.unlinkSync(tmp);
+
+const coreSrc = read("src/components/salesman/salesmanCore.ts");
+const coreJs = ts.transpileModule(coreSrc, {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: "ES2019" },
+}).outputText;
+const coreTmp = path.join(os.tmpdir(), `mb-m12-core-${Date.now()}.cjs`);
+fs.writeFileSync(coreTmp, coreJs);
 
 // ── Load real hook module source for stop-command checks ───────────────────
 const hookSrc = read("src/hooks/useVoiceSalesman.ts");
@@ -50,11 +56,11 @@ const hookSrc = read("src/hooks/useVoiceSalesman.ts");
 const stopPhrases = ["stop", "bas", "ruko", "ruk jao", "chup", "wait", "ek minute", "hold on", "bas karo", "just a second"];
 const benignPhrases = ["black shirt dikhao", "delivery charges kitne hain", "kurta dikha do", "compare these two shirts"];
 chk(1, "VI-004: Hold/stop command interception present for Urdu & English variants",
-  stopPhrases.every((p) => hookSrc.toLowerCase().includes(p.split(" ")[0].toLowerCase())) &&
-  hookSrc.includes("HOLD_WORDS_REGEX") && hookSrc.includes("isHoldOrStopCommand"),
+  stopPhrases.every((p) => (hookSrc + stateSrc).toLowerCase().includes(p.split(" ")[0].toLowerCase())) &&
+  (hookSrc.includes("HOLD_WORDS_REGEX") || hookSrc.includes("isSemanticStopCommand")) && hookSrc.includes("isHoldOrStopCommand"),
   stopPhrases.length + " variants");
 
-// Transpile the hook and execute its exported predicate directly.
+// Transpile the hook and execute its exported predicate directly (with salesmanCore & salesmanState shims).
 const hookJs = ts.transpileModule(hookSrc, {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: "ES2019" },
 }).outputText;
@@ -62,7 +68,10 @@ const hookTmp = path.join(os.tmpdir(), `mb-m12-hook-${Date.now()}.cjs`);
 const patchedHook = hookJs
   .replace(/require\("react"\)/g, 'require(process.cwd() + "/node_modules/react")')
   .replace(/require\("@\/lib\/api"\)/g, '({ defaults: { baseURL: "" }, post: async () => ({}) })')
-  .replace(/require\("@\/services\/assistantWebSocket"\)/g, '({ getSessionId: () => null, connect: () => {}, disconnect: () => {}, cancelTTS: () => {} })');
+  .replace(/require\("@\/services\/assistantWebSocket"\)/g, '({ getSessionId: () => null, connect: () => {}, disconnect: () => {}, cancelTTS: () => {} })')
+  .replace(/require\("@\/services\/voiceTransport"\)/g, '({ createVoiceTransport: () => ({}), getConfiguredVoiceMode: () => "free_pipeline" })')
+  .replace(/require\("@\/components\/salesman\/salesmanCore"\)/g, `require(${JSON.stringify(coreTmp)})`)
+  .replace(/require\("@\/components\/salesman\/salesmanState"\)/g, `require(${JSON.stringify(tmp)})`);
 fs.writeFileSync(hookTmp, patchedHook);
 let isHold = () => false;
 let hookLoaded = false;
@@ -74,6 +83,8 @@ try {
   hookLoaded = false;
 }
 fs.unlinkSync(hookTmp);
+fs.unlinkSync(coreTmp);
+fs.unlinkSync(tmp);
 chk(2, "VI-004: Shipped stop-command predicate blocks stop phrases and passes shopping speech",
   hookLoaded
     ? stopPhrases.every((p) => isHold(p)) && !benignPhrases.some((p) => isHold(p))

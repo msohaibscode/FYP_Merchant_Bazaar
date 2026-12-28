@@ -33,10 +33,12 @@ COMMON_NON_NAMES = {
     "bottle", "perfume", "book", "show", "item", "items", "category",
     "blue", "black", "gold", "silver", "ladies", "pink", "white", "red", "green",
     "welcome", "help", "madad",
+    "manual", "karni", "karna", "karne", "khud", "dekh", "loonga", "lunga", "loongi",
     "hai", "hain", "hoon", "hu", "ho", "naam", "nam",
     "السلام", "علیکم", "سلام", "جی", "ہاں", "نہیں", "ہیلو", "شکریہ", "مدد",
     "شرٹ", "سوٹ", "قیمت", "اسٹور", "شاپنگ", "ہے", "ہیں", "ہوں", "میرا", "نام", "میں",
-    "گھڑی", "واچ", "دکھاؤ", "صرف",
+    "گھڑی", "گھڑیاں", "واچ", "واچز", "بیگ", "جوتے", "انگوٹھی", "دوپٹہ", "بوتل", "بٹوہ", "عینک",
+    "دکھاؤ", "دکھائیں", "چاہیے", "صرف", "مینوئل", "خود", "کرنی", "کرنا", "دیکھ",
 }
 
 _GREETING_PREFIX_RE = re.compile(

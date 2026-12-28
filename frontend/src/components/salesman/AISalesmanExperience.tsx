@@ -25,6 +25,7 @@ import {
   resolveCharacterAnimation,
   voiceForLanguage,
   voicePrefKey,
+  welcomeGreetedKey,
   welcomeKey,
 } from "./salesmanState";
 
@@ -45,6 +46,22 @@ import {
  * global `salesman:action` event contract — no existing file had to change.
  */
 type Stage = "WELCOME" | "TRANSITIONING" | "SHOPPING";
+
+/** Shared returning-visitor & session-stage resolver used identically by BOTH adapters. */
+export function resolveInitialStage(subdomain: string): Stage {
+  if (typeof window === "undefined" || !subdomain) return "WELCOME";
+  try {
+    const savedName = (localStorage.getItem(customerNameKey(subdomain)) || "").trim();
+    if (savedName.length >= 2) {
+      sessionStorage.setItem(welcomeKey(subdomain), "1");
+      return "SHOPPING";
+    }
+    if (sessionStorage.getItem(welcomeKey(subdomain)) === "1") return "SHOPPING";
+    if (sessionStorage.getItem(manualModeKey(subdomain)) === "1") return "SHOPPING";
+    if (sessionStorage.getItem(agentDisabledKey(subdomain)) === "1") return "SHOPPING";
+  } catch {}
+  return "WELCOME";
+}
 
 export default function AISalesmanExperience({
   subdomain,
@@ -176,14 +193,7 @@ function PipelineSalesmanExperience({
     [subdomain, storeName, configuredPersona.name, configuredPersona.gender],
   );
 
-  const [stage, setStage] = useState<Stage>(() => {
-    if (typeof window !== "undefined" && subdomain) {
-      try {
-        return sessionStorage.getItem(welcomeKey(subdomain)) === "1" ? "SHOPPING" : "WELCOME";
-      } catch {}
-    }
-    return "WELCOME";
-  });
+  const [stage, setStage] = useState<Stage>(() => resolveInitialStage(subdomain));
   const [agentDisabled, setAgentDisabled] = useState(false);
   const [manualMode, setManualMode] = useState(false);
   const [paused, setPaused] = useState(false);
@@ -191,6 +201,7 @@ function PipelineSalesmanExperience({
   const [selectedVoiceId, setSelectedVoiceId] = useState<string | null>(null);
   const [pendingRedirectName, setPendingRedirectName] = useState<string | null>(null);
   const redirectTriggeredRef = useRef(false);
+  const greetingEmittedRef = useRef(false);
   const welcomeStateRef = useRef<"GREETING" | "WAITING_FOR_NAME" | "NAME_CAPTURED" | "STORE_OPEN">("GREETING");
   const transitionLogRef = useRef<Array<{ state: string; ts: string; name?: string }>>([]);
   const nameCapturedAtRef = useRef<number | null>(null);
@@ -223,10 +234,13 @@ function PipelineSalesmanExperience({
     [core],
   );
 
+  const activateManualModeRef = useRef<() => void>(() => {});
   const voice = useVoiceSalesman(subdomain, {
+    salesmanName: configuredPersona.name,
     preferredVoices,
     isWelcomeStage: stage === "WELCOME",
     onCustomerNameDetected: handleBackendCustomerName,
+    onManualShoppingRequested: () => activateManualModeRef.current(),
     onCorePayload: (data) => emitPipelineBackendEvents(core, data),
   });
 
@@ -237,7 +251,7 @@ function PipelineSalesmanExperience({
   useEffect(() => {
     if (typeof window === "undefined" || !subdomain) return;
     try {
-      const seenWelcome = sessionStorage.getItem(welcomeKey(subdomain)) === "1";
+      const seenWelcome = resolveInitialStage(subdomain) === "SHOPPING";
       if (redirectTriggeredRef.current || welcomeStateRef.current === "STORE_OPEN") {
         setStage("SHOPPING");
       } else {
@@ -247,7 +261,10 @@ function PipelineSalesmanExperience({
         } else {
           logWelcomeTransition("GREETING");
           logWelcomeTransition("WAITING_FOR_NAME");
-          core.emit("greeting", { salesman_name: configuredPersona.name, salesman_gender: configuredPersona.gender });
+          if (!greetingEmittedRef.current && sessionStorage.getItem(welcomeGreetedKey(subdomain)) !== "1") {
+            greetingEmittedRef.current = true;
+            core.emit("greeting", { salesman_name: configuredPersona.name, salesman_gender: configuredPersona.gender });
+          }
         }
       }
       setAgentDisabled(sessionStorage.getItem(agentDisabledKey(subdomain)) === "1");
@@ -425,12 +442,19 @@ function PipelineSalesmanExperience({
   }, [voice, subdomain, core]);
 
   const activateManualMode = useCallback(() => {
+    redirectTriggeredRef.current = true;
+    voice.markWelcomeDismissed();
     if (voice.isListening) voice.toggleMic();
     voice.stopSpeaking();
     core.emit("manual_mode", { enabled: true });
     setManualMode(true);
-    try { sessionStorage.setItem(manualModeKey(subdomain), "1"); } catch {}
+    setStage("SHOPPING");
+    try {
+      sessionStorage.setItem(welcomeKey(subdomain), "1");
+      sessionStorage.setItem(manualModeKey(subdomain), "1");
+    } catch {}
   }, [voice, subdomain, core]);
+  activateManualModeRef.current = activateManualMode;
 
   const reactivateAgent = useCallback(() => {
     setAgentDisabled(false);
@@ -477,7 +501,7 @@ function PipelineSalesmanExperience({
     return (
       <WelcomeOverlay
         storeName={storeName}
-        salesmanName={formatSalesmanName(voice.salesmanName, "AI Salesman")}
+        salesmanName={formatSalesmanName(voice.salesmanName, configuredPersona.name)}
         replyText={greetingReply}
         partialTranscript={voice.partialTranscript}
         micError={voice.micError}
@@ -491,6 +515,7 @@ function PipelineSalesmanExperience({
         detectedName={pendingRedirectName}
         onNameSubmitted={submitName}
         onStartShopping={skipWelcome}
+        onManualShopping={activateManualMode}
         onEnableVoice={enableVoice}
         onUnlockAudio={voice.unlockAudioAndListen}
         voiceEnabled={voiceEnabled || voice.isListening}
@@ -502,18 +527,19 @@ function PipelineSalesmanExperience({
     return (
       <button
         type="button"
+        data-testid="salesman-reactivate-icon"
         onClick={reactivateAgent}
         aria-label="Reactivate AI Salesman"
         style={{
           position: "fixed",
           bottom: "20px",
-          left: "20px",
+          right: "20px",
           zIndex: 9999,
           background: primaryColor,
           color: "#fff",
           border: "none",
           borderRadius: "9999px",
-          padding: "0.5rem 1rem",
+          padding: "0.55rem 1rem",
           fontWeight: 700,
           fontSize: "0.8rem",
           boxShadow: "0 6px 20px rgba(0,0,0,0.2)",

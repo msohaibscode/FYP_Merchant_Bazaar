@@ -142,10 +142,13 @@ const NON_NAME_WORDS = new Set([
   "show", "dikhao", "chahiye", "lena", "buy", "order", "checkout", "cart", "sir",
   "sirf", "ab", "bhi", "kuch", "kar", "karo", "wala", "wali", "sab", "saari", "cheezein",
   "watch", "watches", "bag", "bags", "dupatta", "wallet", "headphones", "shoes", "bottle", "sunglasses",
+  "manual", "karni", "karna", "karne", "khud", "dekh", "dekhta", "dekho", "loonga", "lunga", "loongi",
   "hai", "hain", "hoon", "hu", "ho", "naam", "nam", "sahab", "saab", "bhai",
   "السلام", "علیکم", "سلام", "جی", "ہاں", "نہیں", "ہیلو", "شکریہ", "مدد",
   "شرٹ", "سوٹ", "قیمت", "اسٹور", "شاپنگ", "ہے", "ہیں", "ہوں", "میرا", "نام", "میں",
-  "صرف", "دکھاؤ",
+  "صرف", "دکھاؤ", "دکھائیں", "بتاؤ", "بتائیں", "چاہیے", "لینا", "بک", "آرڈر", "کارٹ",
+  "گھڑی", "گھڑیاں", "واچ", "واچز", "بیگ", "بیگز", "جوتا", "جوتے", "انگوٹھی", "دوپٹہ", "بوتل", "بٹوہ", "عینک", "ہیڈفون",
+  "مینوئل", "خود", "کرنی", "کرنا", "کرو", "کریں", "دیکھ", "دیکھنا",
 ]);
 
 export function formatSalesmanName(raw: string | null | undefined, fallback = "AI Salesman"): string {
@@ -283,6 +286,9 @@ export function findVoiceOption(id: string | null | undefined): VoiceOption | nu
 // ── Experience persistence keys & motion profile ──────────────────────────────
 export function welcomeKey(slug: string): string {
   return `mb_welcome_done_${slug}`;
+}
+export function welcomeGreetedKey(slug: string): string {
+  return `mb_welcome_greeted_${slug}`;
 }
 export function agentDisabledKey(slug: string): string {
   return `mb_agent_disabled_${slug}`;
