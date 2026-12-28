@@ -6,7 +6,6 @@ import api from "@/lib/api";
 export default function StoreKnowledgePage() {
   const [salesmanName, setSalesmanName] = useState("");
   const [salesmanGender, setSalesmanGender] = useState<"male" | "female">("male");
-  const [maxDiscountPercent, setMaxDiscountPercent] = useState<number>(0);
   const [description, setDescription] = useState("");
   const [pitch, setPitch] = useState("");
   const [policy, setPolicy] = useState("");
@@ -28,7 +27,6 @@ export default function StoreKnowledgePage() {
       if (res.data) {
         setSalesmanName(res.data.salesman_name || "");
         setSalesmanGender(res.data.salesman_gender || "male");
-        setMaxDiscountPercent(Number(res.data.max_discount_percent ?? 0));
         setDescription(res.data.business_description || "");
         setPitch(res.data.sales_pitch || "");
         setPolicy(res.data.return_policy || "");
@@ -82,7 +80,6 @@ export default function StoreKnowledgePage() {
       await api.post("/assistant/knowledge", {
         salesman_name: salesmanName.trim(),
         salesman_gender: salesmanGender,
-        max_discount_percent: Math.max(0, Math.min(100, Number(maxDiscountPercent) || 0)),
         business_description: description.trim(),
         sales_pitch: pitch.trim(),
         return_policy: policy.trim(),
@@ -170,37 +167,6 @@ export default function StoreKnowledgePage() {
                 <option value="male">Male (Asad - Urdu / Andrew - English)</option>
                 <option value="female">Female (Uzma - Urdu / Ava - English)</option>
               </select>
-            </div>
-          </div>
-
-          <div style={{ marginTop: "1rem" }}>
-            <label
-              htmlFor="mb-max-discount-percent"
-              style={{ display: "block", fontSize: "0.825rem", fontWeight: 600, color: "#111827", marginBottom: "0.35rem" }}
-            >
-              Max Discount Limit (%)
-            </label>
-            <input
-              id="mb-max-discount-percent"
-              type="number"
-              min={0}
-              max={100}
-              value={maxDiscountPercent}
-              onChange={(e) => setMaxDiscountPercent(Math.max(0, Math.min(100, Number(e.target.value) || 0)))}
-              style={{
-                width: "100%",
-                padding: "0.7rem 0.85rem",
-                borderRadius: "8px",
-                border: "1px solid #d1d5db",
-                fontSize: "0.9rem",
-                fontWeight: 500,
-                color: "#111827",
-                boxSizing: "border-box",
-                backgroundColor: "#ffffff",
-              }}
-            />
-            <div style={{ fontSize: "0.74rem", color: "#6b7280", marginTop: "0.25rem" }}>
-              0% means no discount allowed. AI Salesman may offer up to this limit only to close a sale.
             </div>
           </div>
         </div>

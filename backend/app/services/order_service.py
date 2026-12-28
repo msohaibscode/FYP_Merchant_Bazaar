@@ -141,20 +141,13 @@ def create_public_order(db: Session, subdomain: str, data: OrderCreate) -> Order
         )
         db.add(order_item)
 
-    # 4. Validate optional discount against store admin limit & set authoritative total
+    # 4. Store-level discount limit deprecated (product-level sale pricing comes in Module 4)
     requested_discount = float(getattr(data, "discount_percent", 0.0) or 0.0)
     if requested_discount > 0:
-        knowledge = db.scalar(select(StoreKnowledge).where(StoreKnowledge.store_id == store.id))
-        max_limit = int(knowledge.max_discount_percent) if knowledge and knowledge.max_discount_percent else 0
-        if max_limit <= 0 or requested_discount > max_limit:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Discount of {requested_discount}% exceeds store limit ({max_limit}%).",
-            )
-        discount_multiplier = Decimal("1") - (Decimal(str(requested_discount)) / Decimal("100"))
-        calculated_total = (calculated_total * discount_multiplier).quantize(Decimal("0.01"))
-        if calculated_total < Decimal("0.01"):
-            calculated_total = Decimal("0.01")
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Store-level discounts are disabled; fixed verified product pricing applies.",
+        )
 
     order.total_amount = calculated_total
     db.commit()

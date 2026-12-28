@@ -1251,54 +1251,14 @@ def validate_store_discount(
     session_id: str = "",
 ) -> Dict[str, Any]:
     """
-    Authoritative server-side discount validation against `store_knowledge.max_discount_percent`.
-    Fail-closed: returns allowed=False if DB unavailable or store limit is 0%.
+    Store-level max_discount_percent has been deprecated in favor of product-level sale pricing (Module 4).
+    Fail-closed: always returns allowed=False without reading store_knowledge.max_discount_percent.
     """
-    try:
-        req_pct = float(requested_percent or 0.0)
-    except (TypeError, ValueError):
-        return {
-            "allowed": False,
-            "applied_percent": 0,
-            "max_discount_percent": 0,
-            "reason": "Invalid discount percentage.",
-        }
-
-    max_limit = 0
-    if db is not None:
-        try:
-            knowledge = knowledge_service.get_or_create_knowledge(db, store_id)
-            max_limit = int(getattr(knowledge, "max_discount_percent", 0) or 0)
-        except Exception as exc:
-            logger.warning(f"[assistant_tools.validate_store_discount] DB error: {exc}")
-            max_limit = 0
-
-    if max_limit <= 0:
-        return {
-            "allowed": False,
-            "applied_percent": 0,
-            "max_discount_percent": 0,
-            "reason": "No discount is permitted for this store (limit is 0%).",
-        }
-    if req_pct <= 0 or req_pct > max_limit:
-        return {
-            "allowed": False,
-            "applied_percent": 0,
-            "max_discount_percent": max_limit,
-            "reason": f"Requested {req_pct}% exceeds this store's maximum limit of {max_limit}%.",
-        }
-
-    if session_id:
-        try:
-            voice_order_service.apply_discount(session_id, req_pct)
-        except Exception:
-            pass
-
     return {
-        "allowed": True,
-        "applied_percent": round(req_pct, 2),
-        "max_discount_percent": max_limit,
-        "reason": f"{round(req_pct, 2)}% discount approved within {max_limit}% store limit.",
+        "allowed": False,
+        "applied_percent": 0,
+        "max_discount_percent": 0,
+        "reason": "Store-level discounts are disabled; fixed verified product pricing applies.",
     }
 
 

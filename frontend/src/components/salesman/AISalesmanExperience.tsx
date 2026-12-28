@@ -10,8 +10,10 @@ import AssistantPanel from "./AssistantPanel";
 import ElevenLabsRealtimeExperience from "./ElevenLabsRealtimeExperience";
 import { useSalesmanActions } from "./useSalesmanActions";
 import {
+  consumeWelcomeResetParam,
   createSalesmanCore,
   emitPipelineBackendEvents,
+  isValidSavedCustomerName,
   resolveFrontendPersona,
 } from "./salesmanCore";
 import {
@@ -48,19 +50,35 @@ import {
 type Stage = "WELCOME" | "TRANSITIONING" | "SHOPPING";
 
 /** Shared returning-visitor & session-stage resolver used identically by BOTH adapters. */
-export function resolveInitialStage(subdomain: string): Stage {
-  if (typeof window === "undefined" || !subdomain) return "WELCOME";
+export function resolveInitialStage(subdomain: string): { stage: "WELCOME" | "SHOPPING"; reason: string; customerName: string | null } {
+  if (typeof window === "undefined" || !subdomain) {
+    return { stage: "WELCOME", reason: "ssr_or_missing_slug", customerName: null };
+  }
   try {
-    const savedName = (localStorage.getItem(customerNameKey(subdomain)) || "").trim();
-    if (savedName.length >= 2) {
-      sessionStorage.setItem(welcomeKey(subdomain), "1");
-      return "SHOPPING";
+    if (consumeWelcomeResetParam(subdomain)) {
+      return { stage: "WELCOME", reason: "query_reset", customerName: null };
     }
-    if (sessionStorage.getItem(welcomeKey(subdomain)) === "1") return "SHOPPING";
-    if (sessionStorage.getItem(manualModeKey(subdomain)) === "1") return "SHOPPING";
-    if (sessionStorage.getItem(agentDisabledKey(subdomain)) === "1") return "SHOPPING";
+    const rawSaved = localStorage.getItem(customerNameKey(subdomain));
+    if (isValidSavedCustomerName(rawSaved)) {
+      const cleanName = rawSaved!.trim();
+      sessionStorage.setItem(welcomeKey(subdomain), "1");
+      return { stage: "SHOPPING", reason: `returning_customer:${cleanName}`, customerName: cleanName };
+    }
+    if (rawSaved !== null) {
+      // Purge invalid/stale placeholder names so fresh visitors ALWAYS see black welcome character
+      localStorage.removeItem(customerNameKey(subdomain));
+    }
+    if (sessionStorage.getItem(welcomeKey(subdomain)) === "1") {
+      return { stage: "SHOPPING", reason: "session_welcome_done", customerName: null };
+    }
+    if (sessionStorage.getItem(manualModeKey(subdomain)) === "1") {
+      return { stage: "SHOPPING", reason: "session_manual_mode", customerName: null };
+    }
+    if (sessionStorage.getItem(agentDisabledKey(subdomain)) === "1") {
+      return { stage: "SHOPPING", reason: "session_agent_disabled", customerName: null };
+    }
   } catch {}
-  return "WELCOME";
+  return { stage: "WELCOME", reason: "fresh_visitor", customerName: null };
 }
 
 export default function AISalesmanExperience({
@@ -75,15 +93,17 @@ export default function AISalesmanExperience({
   const [voiceMode, setVoiceMode] = useState<"loading" | "pipeline" | "elevenlabs" | "error">("loading");
   const [salesmanName, setSalesmanName] = useState<string>("Asad");
   const [salesmanGender, setSalesmanGender] = useState<"male" | "female">("male");
-  const [customerName, setCustomerName] = useState<string | null>(null);
+  const [initialDecision, setInitialDecision] = useState<{ stage: "WELCOME" | "SHOPPING"; reason: string; customerName: string | null }>(() =>
+    resolveInitialStage(subdomain)
+  );
   const [retryTick, setRetryTick] = useState(0);
 
   useEffect(() => {
     if (!subdomain) return;
     let active = true;
-    try {
-      setCustomerName(localStorage.getItem(customerNameKey(subdomain)));
-    } catch {}
+    const decision = resolveInitialStage(subdomain);
+    setInitialDecision(decision);
+    console.log("[WelcomeStageInit]", { subdomain, stage: decision.stage, reason: decision.reason });
     api
       .get(`/assistant/elevenlabs/config/${subdomain}`)
       .then((res) => {
@@ -148,7 +168,8 @@ export default function AISalesmanExperience({
         salesmanName={salesmanName}
         salesmanGender={salesmanGender}
         primaryColor={primaryColor}
-        customerName={customerName}
+        customerName={initialDecision.customerName}
+        initialStage={initialDecision.stage}
       />
     );
   }
@@ -160,6 +181,7 @@ export default function AISalesmanExperience({
       salesmanName={salesmanName}
       salesmanGender={salesmanGender}
       primaryColor={primaryColor}
+      initialStage={initialDecision.stage}
     />
   );
 }
@@ -170,12 +192,14 @@ function PipelineSalesmanExperience({
   salesmanName: configuredSalesmanName = "Asad",
   salesmanGender = "male",
   primaryColor = "#1a5c38",
+  initialStage,
 }: {
   subdomain: string;
   storeName: string;
   salesmanName?: string;
   salesmanGender?: "male" | "female";
   primaryColor?: string;
+  initialStage?: Stage;
 }) {
   const reducedMotion = useReducedMotion();
   const actions = useSalesmanActions(subdomain);
@@ -193,7 +217,7 @@ function PipelineSalesmanExperience({
     [subdomain, storeName, configuredPersona.name, configuredPersona.gender],
   );
 
-  const [stage, setStage] = useState<Stage>(() => resolveInitialStage(subdomain));
+  const [stage, setStage] = useState<Stage>(() => initialStage || resolveInitialStage(subdomain).stage);
   const [agentDisabled, setAgentDisabled] = useState(false);
   const [manualMode, setManualMode] = useState(false);
   const [paused, setPaused] = useState(false);
@@ -251,7 +275,7 @@ function PipelineSalesmanExperience({
   useEffect(() => {
     if (typeof window === "undefined" || !subdomain) return;
     try {
-      const seenWelcome = resolveInitialStage(subdomain) === "SHOPPING";
+      const seenWelcome = (initialStage || resolveInitialStage(subdomain).stage) === "SHOPPING";
       if (redirectTriggeredRef.current || welcomeStateRef.current === "STORE_OPEN") {
         setStage("SHOPPING");
       } else {
@@ -377,19 +401,20 @@ function PipelineSalesmanExperience({
   }, []);
 
   // Ensure microphone starts/restarts cleanly whenever entering SHOPPING stage
+  // Respect explicit user Mic Off (`voice.micManuallyOff`) — never fight user controls
   useEffect(() => {
     if (stage !== "SHOPPING") return;
-    if (agentDisabled || manualMode || paused || voice.isStopped) return;
+    if (agentDisabled || manualMode || paused || voice.isStopped || voice.micManuallyOff) return;
     if (!voice.isSpeaking && !voice.isListening) {
       const t = window.setTimeout(() => {
-        if (!voice.isSpeaking && !voice.isStopped) {
+        if (!voice.isSpeaking && !voice.isStopped && !voice.micManuallyOff) {
           console.log("[Voice][StageSync] SHOPPING active — starting mic");
           voice.startMic();
         }
       }, 200);
       return () => window.clearTimeout(t);
     }
-  }, [stage, agentDisabled, manualMode, paused, voice.isStopped, voice.isSpeaking, voice.isListening, voice]);
+  }, [stage, agentDisabled, manualMode, paused, voice.isStopped, voice.micManuallyOff, voice.isSpeaking, voice.isListening, voice]);
 
   // Optional typed-name submission — immediately moves to store and greets by name.
   const submitName = useCallback(

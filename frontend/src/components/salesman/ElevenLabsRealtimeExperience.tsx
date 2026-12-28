@@ -12,6 +12,7 @@ import {
   buildCoreClientTools,
   createSalesmanCore,
   isManualShoppingCommand,
+  isValidSavedCustomerName,
   resolveFrontendPersona,
 } from "./salesmanCore";
 import {
@@ -38,6 +39,7 @@ function ElevenLabsSessionInner({
   salesmanGender = "male",
   primaryColor,
   customerName,
+  initialStage,
 }: {
   subdomain: string;
   storeName: string;
@@ -45,18 +47,20 @@ function ElevenLabsSessionInner({
   salesmanGender?: "male" | "female";
   primaryColor: string;
   customerName: string | null;
+  initialStage?: "WELCOME" | "SHOPPING";
 }) {
   const reducedMotion = useReducedMotion();
   const actions = useSalesmanActions(subdomain);
   const persona = resolveFrontendPersona(salesmanGender, salesmanName);
   const displaySalesmanName = persona.name;
 
-  // Stage: WELCOME on first load (same black welcome screen), SHOPPING after name/skip/manual
+  // Stage: WELCOME on first load (same black welcome screen), SHOPPING after valid name/skip/manual
   const [stage, setStage] = useState<"WELCOME" | "SHOPPING">(() => {
+    if (initialStage) return initialStage;
     if (typeof window === "undefined" || !subdomain) return "WELCOME";
     try {
-      const savedName = (localStorage.getItem(customerNameKey(subdomain)) || "").trim();
-      if (savedName.length >= 2) {
+      const savedName = localStorage.getItem(customerNameKey(subdomain));
+      if (isValidSavedCustomerName(savedName)) {
         sessionStorage.setItem(welcomeKey(subdomain), "1");
         return "SHOPPING";
       }
@@ -249,8 +253,8 @@ function ElevenLabsSessionInner({
     if (stageRef.current === "WELCOME") {
       try { sessionStorage.setItem(welcomeKey(subdomain), "1"); } catch {}
       setStage("SHOPPING");
-      const narrow = typeof window !== "undefined" && window.innerWidth <= 900;
-      setCollapsed(narrow);
+      // Default to compact corner icon on both desktop & mobile unless explicitly opened
+      setCollapsed(true);
     }
   };
 
@@ -748,6 +752,7 @@ export default function ElevenLabsRealtimeExperience({
   salesmanGender = "male",
   primaryColor = "#1a5c38",
   customerName = null,
+  initialStage,
 }: {
   subdomain: string;
   storeName: string;
@@ -755,6 +760,7 @@ export default function ElevenLabsRealtimeExperience({
   salesmanGender?: "male" | "female";
   primaryColor?: string;
   customerName?: string | null;
+  initialStage?: "WELCOME" | "SHOPPING";
 }) {
   return (
     <ConversationProvider>
@@ -765,6 +771,7 @@ export default function ElevenLabsRealtimeExperience({
         salesmanGender={salesmanGender}
         primaryColor={primaryColor}
         customerName={customerName}
+        initialStage={initialStage}
       />
     </ConversationProvider>
   );

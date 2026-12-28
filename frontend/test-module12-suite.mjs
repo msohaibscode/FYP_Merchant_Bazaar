@@ -130,11 +130,13 @@ chk(9, "UI-005: Character animation honours reduced-motion and exposes ARIA labe
   && character.includes("aria-label"));
 chk(10, "UI-005: Panel and welcome expose accessible roles/labels and focusable controls",
   panel.includes('aria-label="AI Salesman assistant panel"')
-  && welcome.includes('role="dialog"') && welcome.includes("autoFocus")
-  && welcome.includes('htmlFor="mb-customer-name"'));
-chk(11, "MF/UI-004: Welcome provides explicit voice consent, name step and skip path",
-  welcome.includes("Enable Voice") && welcome.includes("Skip name")
-  && welcome.includes("Start Shopping"));
+  && panel.includes('aria-label="Type a message to AI Salesman"')
+  && welcome.includes('role="dialog"')
+  && welcome.includes("autoFocus")
+  && welcome.includes('data-testid="welcome-overlay"'));
+chk(11, "MF/UI-004: Welcome provides voice entry, Start Shopping skip, and Manual Shopping controls",
+  welcome.includes("Start Shopping") && welcome.includes("Manual Shopping")
+  && (welcome.includes("Start Talking") || welcome.includes("onUnlockAudio")));
 chk(12, "MF-002: Experience layer persists disable/manual state and offers reactivation only",
   experience.includes("sessionStorage") && experience.includes("Reactivate")
   && experience.includes("voice.toggleMic"));

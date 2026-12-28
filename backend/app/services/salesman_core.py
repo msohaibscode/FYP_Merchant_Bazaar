@@ -216,8 +216,11 @@ def tool_call_to_core_events(
     order_summary = getattr(tool_call, "order_summary", None) or (tool_call.get("order_summary") if isinstance(tool_call, dict) else None)
     order_id = getattr(tool_call, "order_id", None) or (tool_call.get("order_id") if isinstance(tool_call, dict) else None)
 
+    explicit_filter = getattr(tool_call, "explicit_filter", None) or (tool_call.get("explicit_filter") if isinstance(tool_call, dict) else False)
     if action in ("filter_products", "show_all_products"):
         category = (filter_params or {}).get("category_name") if isinstance(filter_params, dict) else None
+        if not category and explicit_filter and isinstance(product, dict):
+            category = product.get("category_name") or product.get("category")
         if category or action == "show_all_products":
             events.append(
                 make_core_event(
@@ -240,6 +243,8 @@ def tool_call_to_core_events(
     elif action in ("go_to_checkout", "open_cart"):
         events.append(make_core_event("checkout", store_slug, session_id=session_id, payload={"action": action}))
     elif action in ("confirm_order", "collect_order_info"):
+        if action == "collect_order_info" and cart_item:
+            events.append(make_core_event("book", store_slug, session_id=session_id, payload={"cart_item": cart_item}))
         events.append(make_core_event("order_review", store_slug, session_id=session_id, payload={"order_summary": order_summary}))
     elif action == "order_placed" and order_id:
         events.append(make_core_event("order_placed", store_slug, session_id=session_id, payload={"order_id": str(order_id)}))
@@ -375,7 +380,6 @@ def core_get_store_policy(
         "topic": (topic or "").strip() or "all",
         "return_policy": policy_data.get("return_policy") or "Standard satisfaction guarantee.",
         "guarantee": guarantee or "Verified store policy applies; no unstated guarantee.",
-        "max_discount_percent": int(getattr(knowledge, "max_discount_percent", 0) or 0) if knowledge else 0,
         "salesman_name": persona.name,
         "salesman_gender": persona.gender,
     }

@@ -157,6 +157,13 @@ export function useVoiceSalesman(subdomain: string, options?: UseVoiceSalesmanOp
   const fallbackSessionIdRef = useRef<string>(
     `s-${Math.random().toString(36).slice(2)}-${Date.now()}`
   );
+  const stickySessionIdRef = useRef<string | null>(null);
+  const getStickySessionId = useCallback((): string => {
+    if (!stickySessionIdRef.current) {
+      stickySessionIdRef.current = assistantWebSocket.getSessionId() || fallbackSessionIdRef.current;
+    }
+    return stickySessionIdRef.current;
+  }, []);
   const speechDebounceRef = useRef<any>(null);
   const lastPartialTranscriptRef = useRef<string>("");
   const isWaitingRef = useRef<boolean>(false);
@@ -168,6 +175,7 @@ export function useVoiceSalesman(subdomain: string, options?: UseVoiceSalesmanOp
   const holdingSpokenForEpochRef = useRef<number>(-1);
   const pendingScrollTargetRef = useRef<{ productId: string; productName: string } | null>(null);
   const micOffByUserRef = useRef<boolean>(false);
+  const [micManuallyOff, setMicManuallyOff] = useState<boolean>(false);
   const clearTranscriptState = useCallback(() => {
     if (speechDebounceRef.current) {
       clearTimeout(speechDebounceRef.current);
@@ -430,8 +438,13 @@ export function useVoiceSalesman(subdomain: string, options?: UseVoiceSalesmanOp
     }
   }, []);
 
+  const activeTypedTurnEpochRef = useRef<number>(-1);
   // Barge-in callback: customer interrupted while AI audio was playing
   const handleBargeIn = useCallback(() => {
+    if (isHandlingChatRef.current && activeTypedTurnEpochRef.current === activeTurnEpochRef.current) {
+      console.log("[Voice][BargeIn] Ignored ambient STT interruption while explicit typed request is in flight");
+      return;
+    }
     console.log("[Voice][BargeIn] Customer interrupted AI speech — switching to listening");
     if (abortControllerRef.current) {
       abortControllerRef.current.abort();
@@ -517,6 +530,7 @@ export function useVoiceSalesman(subdomain: string, options?: UseVoiceSalesmanOp
       abortControllerRef.current = currentAbort;
 
       const turnEpoch = ++activeTurnEpochRef.current;
+      activeTypedTurnEpochRef.current = fromTextInput ? turnEpoch : -1;
       const nowTranscript = Date.now();
       if (!turnTimingRef.current || fromTextInput) {
         turnTimingRef.current = {
@@ -576,7 +590,7 @@ export function useVoiceSalesman(subdomain: string, options?: UseVoiceSalesmanOp
         chatHistoryRef.current = chatHistoryRef.current.slice(-10);
       }
 
-      const activeSid = assistantWebSocket.getSessionId() || fallbackSessionIdRef.current;
+      const activeSid = getStickySessionId();
       const cartSnapshot = buildCartSnapshot(subdomain);
       const requestHistory: ChatMessage[] = chatHistoryRef.current.slice(-4);
       console.log("[Voice][ChatRequest]", { subdomain, language: langRef.current, message: trimmed });
@@ -748,9 +762,11 @@ export function useVoiceSalesman(subdomain: string, options?: UseVoiceSalesmanOp
               localStorage.removeItem(`${CART_KEY_PREFIX}_${subdomain}`);
             } catch {}
           }
-          // Fallback scroll only when audio is muted/delayed so unmuted sessions synchronize scroll to speech start
+          // Typed commands (or muted / audio-less turns) scroll immediately instead of waiting 2.2s for audio start
           if (isScrollableProduct) {
             if (scrollFallbackTimerRef.current) clearTimeout(scrollFallbackTimerRef.current);
+            const hasAudioTrack = Boolean(audioUrl || (audioUrls && audioUrls.length > 0));
+            const immediateDelay = fromTextInput || isMutedRef.current || !hasAudioTrack ? 40 : 2200;
             scrollFallbackTimerRef.current = setTimeout(() => {
               const pending = pendingScrollTargetRef.current;
               if (pending) {
@@ -760,7 +776,7 @@ export function useVoiceSalesman(subdomain: string, options?: UseVoiceSalesmanOp
                   window.dispatchEvent(new CustomEvent("salesman:speak_scroll", { detail: pending }));
                 } catch {}
               }
-            }, isMutedRef.current ? 40 : 2200);
+            }, immediateDelay);
           }
         }
 
@@ -930,6 +946,10 @@ export function useVoiceSalesman(subdomain: string, options?: UseVoiceSalesmanOp
 
     // 3. Real customer speech while agent is speaking or processing previous pitch ->
     // IMMEDIATE BARGE-IN: cancel previous TTS + pending scroll actions, listen/override cleanly.
+    // Never interrupt an active typed command with background room noise.
+    if (isHandlingChatRef.current && activeTypedTurnEpochRef.current === activeTurnEpochRef.current) {
+      return;
+    }
     if (isSpeakingRef.current || isHandlingChatRef.current) {
       const words = transcript.trim().split(/\s+/).filter(Boolean);
       if (isFinal || words.length >= 2) {
@@ -1058,9 +1078,14 @@ export function useVoiceSalesman(subdomain: string, options?: UseVoiceSalesmanOp
   }, [resumeFromStop]);
   handleTranscriptInputRef.current = handleTranscriptInput;
 
-  const startMic = useCallback((): boolean => {
+  const startMic = useCallback((opts?: { userInitiated?: boolean }): boolean => {
+    if (micOffByUserRef.current && !opts?.userInitiated) {
+      console.log("[Voice][MicStart] Suppressed automatic mic start because user turned mic off");
+      return false;
+    }
     console.log("[Voice][MicStart] Activating mic", { lang: langRef.current, stopped: isStoppedRef.current });
     micOffByUserRef.current = false;
+    setMicManuallyOff(false);
     autoListenRef.current = true;
     isWaitingRef.current = false;
     setIsWaiting(false);
@@ -1258,7 +1283,7 @@ export function useVoiceSalesman(subdomain: string, options?: UseVoiceSalesmanOp
   useEffect(() => {
     if (typeof window === "undefined" || !subdomain) return;
     let isMounted = true;
-    const activeSid = assistantWebSocket.getSessionId() || fallbackSessionIdRef.current;
+    const activeSid = getStickySessionId();
 
     if (!isWelcomeStageRef.current) {
       welcomeDismissedRef.current = true;
@@ -1383,6 +1408,7 @@ export function useVoiceSalesman(subdomain: string, options?: UseVoiceSalesmanOp
     if (isListening || autoListenRef.current) {
       console.log("[Voice][MicOff] Stopping SpeechRecognition and clearing partial state");
       micOffByUserRef.current = true;
+      setMicManuallyOff(true);
       autoListenRef.current = false;
       transportRef.current?.stopListening();
       setIsListening(false);
@@ -1398,7 +1424,7 @@ export function useVoiceSalesman(subdomain: string, options?: UseVoiceSalesmanOp
         } catch {}
       }
     } else {
-      startMic();
+      startMic({ userInitiated: true });
     }
   };
 
@@ -1474,7 +1500,7 @@ export function useVoiceSalesman(subdomain: string, options?: UseVoiceSalesmanOp
     sendTextMessage,
     triggerManualWelcome,
     unlockAudioAndListen,
-    micManuallyOff: micOffByUserRef.current,
+    micManuallyOff,
     clearTranscriptState,
     markWelcomeDismissed,
   };

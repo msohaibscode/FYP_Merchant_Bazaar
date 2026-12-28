@@ -96,6 +96,54 @@ export function isManualShoppingCommand(text: string): boolean {
   return MANUAL_SHOPPING_PATTERNS.some((re) => re.test(clean));
 }
 
+const INVALID_SAVED_NAMES = new Set([
+  "guest", "user", "customer", "anonymous", "anon", "unknown", "none", "null", "undefined",
+  "test", "tester", "admin", "sir", "madam", "maam", "bhai", "sahab", "saab",
+  "manual", "shopping", "skip", "ok", "okay", "yes", "no", "hi", "hello", "salam",
+]);
+
+/**
+ * Validates that a persisted customer name in localStorage is a real human name
+ * (not stale test garbage like 'guest', 'null', 'sir', 'manual', digits, etc.).
+ */
+export function isValidSavedCustomerName(raw?: string | null): boolean {
+  const clean = (raw || "").trim();
+  if (clean.length < 2 || clean.length > 60) return false;
+  if (/\d/.test(clean)) return false;
+  if (isManualShoppingCommand(clean)) return false;
+  const words = clean.split(/\s+/).filter(Boolean);
+  if (words.length === 0 || words.length > 3) return false;
+  if (words.some((w) => INVALID_SAVED_NAMES.has(w.toLowerCase()))) return false;
+  return true;
+}
+
+/**
+ * Allows clean explicit welcome state reset for testing via `?welcome=reset` or `?reset_welcome=1`
+ * without affecting normal visitors. Clears storage keys and strips the query flag once.
+ */
+export function consumeWelcomeResetParam(subdomain: string): boolean {
+  if (typeof window === "undefined" || !subdomain) return false;
+  try {
+    const url = new URL(window.location.href);
+    const wParam = (url.searchParams.get("welcome") || "").trim().toLowerCase();
+    const rwParam = (url.searchParams.get("reset_welcome") || "").trim().toLowerCase();
+    if (wParam !== "reset" && rwParam !== "1" && rwParam !== "true") {
+      return false;
+    }
+    try { localStorage.removeItem(`mb_customer_name_${subdomain}`); } catch {}
+    try { sessionStorage.removeItem(`mb_welcome_done_${subdomain}`); } catch {}
+    try { sessionStorage.removeItem(`mb_welcome_greeted_${subdomain}`); } catch {}
+    try { sessionStorage.removeItem(`mb_manual_mode_${subdomain}`); } catch {}
+    try { sessionStorage.removeItem(`mb_agent_disabled_${subdomain}`); } catch {}
+    url.searchParams.delete("welcome");
+    url.searchParams.delete("reset_welcome");
+    window.history.replaceState({}, "", url.pathname + (url.search ? url.search : "") + url.hash);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function resolveFrontendPersona(
   gender?: string | null,
   salesmanName?: string | null,
@@ -535,6 +583,14 @@ export function emitPipelineBackendEvents(
   },
 ): void {
   if (Array.isArray(responseData.core_events) && responseData.core_events.length > 0) {
+    const types = new Set(responseData.core_events.map((e) => e?.event));
+    if (
+      responseData.tool_call?.action === "collect_order_info" &&
+      responseData.tool_call?.cart_item &&
+      !types.has("book")
+    ) {
+      core.emit("book", { cart_item: responseData.tool_call.cart_item });
+    }
     for (const ev of responseData.core_events) {
       if (ev?.event && (CORE_EVENT_TYPES as readonly string[]).includes(ev.event)) {
         core.emit(ev.event as SalesmanCoreEventType, ev.payload || {});
@@ -552,7 +608,9 @@ export function emitPipelineBackendEvents(
   switch (tc.action) {
     case "filter_products":
     case "show_all_products": {
-      const cat = tc.filter_params?.category_name || (tc.action === "show_all_products" ? "all" : null);
+      const cat =
+        tc.filter_params?.category_name ||
+        (tc.action === "show_all_products" ? "all" : tc.product?.category_name || tc.product?.category || null);
       if (cat) {
         core.emit("show_category", {
           category: cat,
@@ -576,6 +634,9 @@ export function emitPipelineBackendEvents(
       break;
     case "confirm_order":
     case "collect_order_info":
+      if (tc.action === "collect_order_info" && tc.cart_item) {
+        core.emit("book", { cart_item: tc.cart_item });
+      }
       core.emit("order_review", { order_summary: tc.order_summary || {} });
       break;
     case "order_placed":

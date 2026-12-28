@@ -74,7 +74,7 @@ export default function AssistantPanel({
   onVoiceSelect: (voiceId: string) => void;
   onReactivateWelcome: () => void;
 }) {
-  const [collapsed, setCollapsed] = useState(false);
+  const [collapsed, setCollapsed] = useState(true);
   const [isNarrow, setIsNarrow] = useState(false);
   const [draft, setDraft] = useState("");
   const hasUserToggledRef = React.useRef(false);
@@ -145,25 +145,29 @@ export default function AssistantPanel({
     return (
       <button
         type="button"
+        data-testid="salesman-icon"
         onClick={() => {
           hasUserToggledRef.current = true;
           setCollapsed(false);
           onPanelReopen?.();
         }}
-        aria-label="Open AI Salesman"
+        aria-label={`Open ${displaySalesmanName} AI Salesman`}
         style={{
           position: "fixed",
           bottom: "20px",
           right: "20px",
+          height: "44px",
           zIndex: 9998,
           background: primaryColor,
           color: "#fff",
           border: "none",
           borderRadius: "9999px",
-          padding: "0.5rem 1rem",
+          padding: "0 0.95rem",
           fontWeight: 700,
           fontSize: "0.8rem",
-          boxShadow: "0 6px 20px rgba(0,0,0,0.2)",
+          boxShadow: isSpeaking
+            ? `0 0 0 4px ${primaryColor}33, 0 6px 20px rgba(0,0,0,0.22)`
+            : "0 6px 20px rgba(0,0,0,0.2)",
           cursor: "pointer",
           display: "flex",
           alignItems: "center",
@@ -196,6 +200,8 @@ export default function AssistantPanel({
         right: "20px",
         bottom: "20px",
         width: "260px",
+        maxHeight: "min(410px, 55vh)",
+        overflowY: "auto",
         borderRadius: "16px",
         padding: "0.75rem",
         zIndex: 9998,
@@ -424,21 +430,21 @@ export default function AssistantPanel({
         />
         <button
           type="submit"
-          disabled={!draft.trim() || isSending}
+          disabled={!draft.trim()}
           aria-label="Send message"
           style={{
             padding: "0.4rem 0.7rem",
             borderRadius: "8px",
             border: "none",
-            background: !draft.trim() || isSending ? "#e5e7eb" : primaryColor,
-            color: !draft.trim() || isSending ? "#6b7280" : "#ffffff",
+            background: !draft.trim() ? "#e5e7eb" : primaryColor,
+            color: !draft.trim() ? "#6b7280" : "#ffffff",
             fontSize: "0.72rem",
             fontWeight: 700,
-            cursor: !draft.trim() || isSending ? "not-allowed" : "pointer",
+            cursor: !draft.trim() ? "not-allowed" : "pointer",
             flexShrink: 0,
           }}
         >
-          {isSending ? "..." : "Send"}
+          {isSending ? "Send" : "Send"}
         </button>
       </form>
 
