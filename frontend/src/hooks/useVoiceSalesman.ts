@@ -71,6 +71,9 @@ export interface UseVoiceSalesmanOptions {
   onCustomerNameDetected?: (name: string) => void;
   onManualShoppingRequested?: () => void;
   onCorePayload?: (data: any) => void;
+  onPauseRequested?: () => void;
+  onResumeRequested?: () => void;
+  interactionMode?: "voice" | "text";
   isWelcomeStage?: boolean;
 }
 
@@ -154,6 +157,13 @@ export function useVoiceSalesman(subdomain: string, options?: UseVoiceSalesmanOp
   const onCorePayloadRef = useRef<((data: any) => void) | undefined>(
     options?.onCorePayload
   );
+  const onPauseRequestedRef = useRef<(() => void) | undefined>(
+    options?.onPauseRequested
+  );
+  const onResumeRequestedRef = useRef<(() => void) | undefined>(
+    options?.onResumeRequested
+  );
+  const textOnlyModeRef = useRef<boolean>(options?.interactionMode === "text");
   const fallbackSessionIdRef = useRef<string>(
     `s-${Math.random().toString(36).slice(2)}-${Date.now()}`
   );
@@ -224,6 +234,26 @@ export function useVoiceSalesman(subdomain: string, options?: UseVoiceSalesmanOp
   useEffect(() => {
     onCorePayloadRef.current = options?.onCorePayload;
   }, [options?.onCorePayload]);
+
+  useEffect(() => {
+    onPauseRequestedRef.current = options?.onPauseRequested;
+  }, [options?.onPauseRequested]);
+
+  useEffect(() => {
+    onResumeRequestedRef.current = options?.onResumeRequested;
+  }, [options?.onResumeRequested]);
+
+  useEffect(() => {
+    const isText = options?.interactionMode === "text";
+    textOnlyModeRef.current = isText;
+    if (isText) {
+      autoListenRef.current = false;
+      stopAllAudioRef.current();
+      transportRef.current?.stopListening();
+      setIsListening(false);
+      clearTranscriptState();
+    }
+  }, [options?.interactionMode, clearTranscriptState]);
 
   // Ref-bridged handlers so transport callbacks always see latest hook closures
   const handleUserSpeechRef = useRef<(message: string) => Promise<void>>(async () => {});
@@ -339,10 +369,12 @@ export function useVoiceSalesman(subdomain: string, options?: UseVoiceSalesmanOp
     isStoppedRef.current = true;
     setIsStopped(true);
     setIsSideTalk(false);
-    // Keep mic listening quietly so customer can wake the salesman back by name
-    if (autoListenRef.current && !isMutedRef.current) {
+    // Keep mic listening quietly only in Voice mode
+    if (autoListenRef.current && !isMutedRef.current && !textOnlyModeRef.current) {
       setTimeout(() => {
-        transportRef.current?.startListening(langRef.current);
+        if (!textOnlyModeRef.current) {
+          transportRef.current?.startListening(langRef.current);
+        }
       }, 150);
     }
   }, []);
@@ -356,41 +388,42 @@ export function useVoiceSalesman(subdomain: string, options?: UseVoiceSalesmanOp
       isWaitingRef.current = false;
       setIsWaiting(false);
       lastProcessedTextRef.current = "";
-      autoListenRef.current = true;
+      autoListenRef.current = !textOnlyModeRef.current;
 
       if (followUpMessage && followUpMessage.trim().split(/\s+/).length >= 3) {
         void handleUserSpeechRef.current(followUpMessage.trim());
         return;
       }
 
-      if (!isMutedRef.current) {
-        const ctxProd = lastProductContextRef.current;
-        const reply = ctxProd
-          ? langRef.current === "ur-PK"
-            ? `Ji sir, aap ${ctxProd.name} dekh rahe the${ctxProd.price ? ` (Rs ${Math.round(ctxProd.price)})` : ""} — kya aap isay book karein ya agla option dekhein?`
-            : `Yes sir, continuing with ${ctxProd.name}${ctxProd.price ? ` at Rs ${Math.round(ctxProd.price)}` : ""} — would you like to book it or see another option?`
-          : langRef.current === "ur-PK"
-          ? "Ji sir, batayein kaun si category ya item dekhna chahenge?"
-          : "Yes sir, which category or product would you like to check next?";
-        const tts =
-          langRef.current === "ur-PK"
-            ? ctxProd
-              ? `جی سر، آپ ${ctxProd.name} دیکھ رہے تھے، کیا میں یہ بک کر دوں یا اگلا آپشن دکھاؤں؟`
-              : "جی سر، بتائیں کون سی کیٹیگری یا آئٹم دیکھنا چاہیں گے؟"
-            : reply;
-        setSalesmanReply(reply);
+      const ctxProd = lastProductContextRef.current;
+      const reply = ctxProd
+        ? langRef.current === "ur-PK"
+          ? `Ji sir, aap ${ctxProd.name} dekh rahe the${ctxProd.price ? ` (Rs ${Math.round(ctxProd.price)})` : ""} — kya aap isay book karein ya agla option dekhein?`
+          : `Yes sir, continuing with ${ctxProd.name}${ctxProd.price ? ` at Rs ${Math.round(ctxProd.price)}` : ""} — would you like to book it or see another option?`
+        : langRef.current === "ur-PK"
+        ? "Ji sir, batayein kaun si category ya item dekhna chahenge?"
+        : "Yes sir, which category or product would you like to check next?";
+      const tts =
+        langRef.current === "ur-PK"
+          ? ctxProd
+            ? `جی سر، آپ ${ctxProd.name} دیکھ رہے تھے، کیا میں یہ بک کر دوں یا اگلا آپشن دکھاؤں؟`
+            : "جی سر، بتائیں کون سی کیٹیگری یا آئٹم دیکھنا چاہیں گے؟"
+          : reply;
+      setSalesmanReply(reply);
+
+      if (!textOnlyModeRef.current && !isMutedRef.current) {
         playSpeechRef.current(reply, undefined, tts);
-      } else {
+      } else if (!textOnlyModeRef.current) {
         transportRef.current?.startListening(langRef.current);
       }
     },
     []
   );
 
-  // Play single or sentence-queued TTS URLs via VoiceTransport
+  // Play single or sentence-queued TTS URLs via VoiceTransport (silent in Text mode)
   const playSpeech = useCallback(
     (text: string, audioUrl?: string | null, ttsTextOverride?: string, audioUrls?: string[] | null) => {
-      if (isMutedRef.current || !text || isStoppedRef.current) return;
+      if (textOnlyModeRef.current || isMutedRef.current || !text || isStoppedRef.current) return;
 
       lastSalesmanSpokenRef.current = text;
       const urls = resolveTtsUrls(text, audioUrl, ttsTextOverride, audioUrls);
@@ -418,7 +451,7 @@ export function useVoiceSalesman(subdomain: string, options?: UseVoiceSalesmanOp
     setIsStopped(false);
     isWaitingRef.current = false;
     setIsWaiting(false);
-    autoListenRef.current = true;
+    autoListenRef.current = !textOnlyModeRef.current;
 
     if (abortControllerRef.current) {
       abortControllerRef.current.abort();
@@ -431,9 +464,9 @@ export function useVoiceSalesman(subdomain: string, options?: UseVoiceSalesmanOp
     setSalesmanReply(greetingText);
     chatHistoryRef.current.push({ role: "assistant", content: greetingText });
 
-    if (!isMutedRef.current) {
+    if (!textOnlyModeRef.current && !isMutedRef.current) {
       playSpeechRef.current(greetingText, undefined, greetingTts);
-    } else {
+    } else if (!textOnlyModeRef.current) {
       startMicRef.current();
     }
   }, []);
@@ -470,6 +503,7 @@ export function useVoiceSalesman(subdomain: string, options?: UseVoiceSalesmanOp
       const trimmed = message.trim();
       if (!trimmed || !subdomain) return;
       const fromTextInput = Boolean(opts?.fromTextInput);
+      const wasStopped = isStoppedRef.current;
 
       if (fromTextInput) {
         stopAllAudioRef.current();
@@ -500,6 +534,18 @@ export function useVoiceSalesman(subdomain: string, options?: UseVoiceSalesmanOp
 
       if (isSemanticStopCommand(trimmed)) {
         enterStoppedModeRef.current(trimmed);
+        onPauseRequestedRef.current?.();
+        return;
+      }
+
+      if (
+        fromTextInput &&
+        wasStopped &&
+        trimmed.split(/\s+/).filter(Boolean).length <= 3 &&
+        isWakeOrResumeCommand(trimmed, salesmanNameRef.current)
+      ) {
+        onResumeRequestedRef.current?.();
+        resumeFromStop();
         return;
       }
 
@@ -557,6 +603,7 @@ export function useVoiceSalesman(subdomain: string, options?: UseVoiceSalesmanOp
         if (
           isHandlingChatRef.current &&
           activeTurnEpochRef.current === turnEpoch &&
+          !textOnlyModeRef.current &&
           !isMutedRef.current &&
           !isStoppedRef.current &&
           holdingSpokenForEpochRef.current !== turnEpoch
@@ -766,7 +813,8 @@ export function useVoiceSalesman(subdomain: string, options?: UseVoiceSalesmanOp
           if (isScrollableProduct) {
             if (scrollFallbackTimerRef.current) clearTimeout(scrollFallbackTimerRef.current);
             const hasAudioTrack = Boolean(audioUrl || (audioUrls && audioUrls.length > 0));
-            const immediateDelay = fromTextInput || isMutedRef.current || !hasAudioTrack ? 40 : 2200;
+            const immediateDelay =
+              fromTextInput || textOnlyModeRef.current || isMutedRef.current || !hasAudioTrack ? 40 : 2200;
             scrollFallbackTimerRef.current = setTimeout(() => {
               const pending = pendingScrollTargetRef.current;
               if (pending) {
@@ -1079,6 +1127,12 @@ export function useVoiceSalesman(subdomain: string, options?: UseVoiceSalesmanOp
   handleTranscriptInputRef.current = handleTranscriptInput;
 
   const startMic = useCallback((opts?: { userInitiated?: boolean }): boolean => {
+    if (opts?.userInitiated) {
+      textOnlyModeRef.current = false;
+    }
+    if (textOnlyModeRef.current) {
+      return false;
+    }
     if (micOffByUserRef.current && !opts?.userInitiated) {
       console.log("[Voice][MicStart] Suppressed automatic mic start because user turned mic off");
       return false;
@@ -1167,10 +1221,10 @@ export function useVoiceSalesman(subdomain: string, options?: UseVoiceSalesmanOp
         setIsHandlingChat(false);
         // Short 220ms settle before mic opens, without blocking real queries
         echoCooldownUntilRef.current = Date.now() + 220;
-        if (autoListenRef.current && !isMutedRef.current) {
+        if (autoListenRef.current && !isMutedRef.current && !textOnlyModeRef.current) {
           setTimeout(() => {
             echoCooldownUntilRef.current = 0;
-            if (!isSpeakingRef.current && autoListenRef.current && !isMutedRef.current) {
+            if (!isSpeakingRef.current && autoListenRef.current && !isMutedRef.current && !textOnlyModeRef.current) {
               transportRef.current?.startListening(langRef.current);
             }
           }, 240);
@@ -1197,9 +1251,9 @@ export function useVoiceSalesman(subdomain: string, options?: UseVoiceSalesmanOp
             window.dispatchEvent(new CustomEvent("salesman:speak_scroll", { detail: pendingScroll }));
           } catch {}
         }
-        if (autoListenRef.current && !isMutedRef.current) {
+        if (autoListenRef.current && !isMutedRef.current && !textOnlyModeRef.current) {
           setTimeout(() => {
-            if (!isSpeakingRef.current && autoListenRef.current && !isMutedRef.current) {
+            if (!isSpeakingRef.current && autoListenRef.current && !isMutedRef.current && !textOnlyModeRef.current) {
               transportRef.current?.startListening(langRef.current);
             }
           }, 250);
@@ -1495,6 +1549,7 @@ export function useVoiceSalesman(subdomain: string, options?: UseVoiceSalesmanOp
     toggleMic,
     toggleMute,
     stopSpeaking,
+    pauseFromUi: (reason?: string) => enterStoppedMode(reason || "pause"),
     resumeFromStop,
     greetWithName,
     sendTextMessage,

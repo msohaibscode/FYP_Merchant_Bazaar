@@ -31,10 +31,14 @@ export default function AssistantPanel({
   isPaused = false,
   isStopped = false,
   isSending = false,
+  interactionMode = "voice",
   actions,
+  onChangeInteractionMode,
   onToggleMic,
   onSendMessage,
   onManualMode,
+  onPause,
+  onTogglePause,
   onResume,
   onPanelReopen,
   onPanelCollapse,
@@ -56,13 +60,16 @@ export default function AssistantPanel({
   isPaused: boolean;
   isStopped?: boolean;
   isSending?: boolean;
+  interactionMode?: "voice" | "text";
   lang: "ur-PK" | "en-US";
   selectedVoiceId: string | null;
   actions: SalesmanActionState;
+  onChangeInteractionMode?: (mode: "voice" | "text") => void;
   onToggleMic: () => void;
   onSendMessage?: (text: string) => void | Promise<void>;
   onToggleMute: () => void;
   onStopSpeaking: () => void;
+  onPause?: () => void;
   onTogglePause: () => void;
   onResume?: () => void;
   onPanelReopen?: () => void;
@@ -79,7 +86,64 @@ export default function AssistantPanel({
   const [draft, setDraft] = useState("");
   const hasUserToggledRef = React.useRef(false);
   const touchStartYRef = React.useRef<number | null>(null);
+  const textInputRef = React.useRef<HTMLInputElement | null>(null);
   const displaySalesmanName = formatSalesmanName(salesmanName, "AI Salesman");
+
+  const renderModeSwitch = (inPanel = false) => (
+    <div
+      role="group"
+      aria-label="Interaction mode"
+      data-testid="interaction-mode-switch"
+      style={{
+        display: "inline-flex",
+        alignItems: "center",
+        background: inPanel ? "#f3f4f6" : "#ffffff",
+        border: `1px solid ${primaryColor}35`,
+        borderRadius: "9999px",
+        padding: "2px",
+        boxShadow: inPanel ? "none" : "0 4px 14px rgba(0,0,0,0.14)",
+        gap: "2px",
+      }}
+    >
+      {(["voice", "text"] as const).map((modeOption) => {
+        const active = interactionMode === modeOption;
+        return (
+          <button
+            key={modeOption}
+            type="button"
+            data-testid={modeOption === "voice" ? "mode-voice-btn" : "mode-text-btn"}
+            aria-pressed={active}
+            onClick={(e) => {
+              e.stopPropagation();
+              onChangeInteractionMode?.(modeOption);
+              if (modeOption === "text") {
+                if (collapsed) {
+                  hasUserToggledRef.current = true;
+                  setCollapsed(false);
+                  onPanelReopen?.();
+                }
+                setTimeout(() => textInputRef.current?.focus(), 60);
+              }
+            }}
+            style={{
+              border: "none",
+              borderRadius: "9999px",
+              padding: inPanel ? "0.18rem 0.5rem" : "0.24rem 0.55rem",
+              fontSize: "0.68rem",
+              fontWeight: 700,
+              cursor: "pointer",
+              background: active ? primaryColor : "transparent",
+              color: active ? "#ffffff" : "#4b5563",
+              lineHeight: 1.2,
+              whiteSpace: "nowrap",
+            }}
+          >
+            {modeOption === "voice" ? "🎙️ Voice" : "💬 Text"}
+          </button>
+        );
+      })}
+    </div>
+  );
 
   useEffect(() => {
     if (typeof window === "undefined" || !window.matchMedia) return;
@@ -102,13 +166,72 @@ export default function AssistantPanel({
     };
   }, []);
 
-  /* ── Collapsed state: small round corner icon on mobile, pill on desktop ── */
+  /* ── Collapsed state: small round corner icon on mobile, pill on desktop, plus Voice/Text switch ── */
   if (collapsed) {
     if (isNarrow) {
       return (
+        <div
+          style={{
+            position: "fixed",
+            bottom: "16px",
+            right: "16px",
+            zIndex: 9998,
+            display: "flex",
+            alignItems: "center",
+            gap: "0.45rem",
+          }}
+        >
+          {renderModeSwitch(false)}
+          <button
+            type="button"
+            data-testid="mobile-salesman-icon"
+            onClick={() => {
+              hasUserToggledRef.current = true;
+              setCollapsed(false);
+              onPanelReopen?.();
+            }}
+            aria-label={`Open ${displaySalesmanName} AI Salesman`}
+            style={{
+              width: "52px",
+              height: "52px",
+              background: primaryColor,
+              color: "#fff",
+              border: "none",
+              borderRadius: "9999px",
+              padding: 0,
+              boxShadow: isSpeaking
+                ? `0 0 0 5px ${primaryColor}33, 0 6px 20px rgba(0,0,0,0.24)`
+                : "0 6px 20px rgba(0,0,0,0.22)",
+              cursor: "pointer",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              fontSize: "1.35rem",
+              transition: "box-shadow 0.25s ease",
+              flexShrink: 0,
+            }}
+          >
+            <span aria-hidden="true">👨‍💼</span>
+          </button>
+        </div>
+      );
+    }
+    return (
+      <div
+        style={{
+          position: "fixed",
+          bottom: "20px",
+          right: "20px",
+          zIndex: 9998,
+          display: "flex",
+          alignItems: "center",
+          gap: "0.45rem",
+        }}
+      >
+        {renderModeSwitch(false)}
         <button
           type="button"
-          data-testid="mobile-salesman-icon"
+          data-testid="salesman-icon"
           onClick={() => {
             hasUserToggledRef.current = true;
             setCollapsed(false);
@@ -116,67 +239,27 @@ export default function AssistantPanel({
           }}
           aria-label={`Open ${displaySalesmanName} AI Salesman`}
           style={{
-            position: "fixed",
-            bottom: "16px",
-            right: "16px",
-            width: "52px",
-            height: "52px",
-            zIndex: 9998,
+            height: "44px",
             background: primaryColor,
             color: "#fff",
             border: "none",
             borderRadius: "9999px",
-            padding: 0,
+            padding: "0 0.95rem",
+            fontWeight: 700,
+            fontSize: "0.8rem",
             boxShadow: isSpeaking
-              ? `0 0 0 5px ${primaryColor}33, 0 6px 20px rgba(0,0,0,0.24)`
-              : "0 6px 20px rgba(0,0,0,0.22)",
+              ? `0 0 0 4px ${primaryColor}33, 0 6px 20px rgba(0,0,0,0.22)`
+              : "0 6px 20px rgba(0,0,0,0.2)",
             cursor: "pointer",
             display: "flex",
             alignItems: "center",
-            justifyContent: "center",
-            fontSize: "1.35rem",
-            transition: "box-shadow 0.25s ease",
+            gap: "0.4rem",
           }}
         >
-          <span aria-hidden="true">👨‍💼</span>
+          <span style={{ fontSize: "1.1rem" }}>👨‍💼</span>
+          <span>{displaySalesmanName}</span>
         </button>
-      );
-    }
-    return (
-      <button
-        type="button"
-        data-testid="salesman-icon"
-        onClick={() => {
-          hasUserToggledRef.current = true;
-          setCollapsed(false);
-          onPanelReopen?.();
-        }}
-        aria-label={`Open ${displaySalesmanName} AI Salesman`}
-        style={{
-          position: "fixed",
-          bottom: "20px",
-          right: "20px",
-          height: "44px",
-          zIndex: 9998,
-          background: primaryColor,
-          color: "#fff",
-          border: "none",
-          borderRadius: "9999px",
-          padding: "0 0.95rem",
-          fontWeight: 700,
-          fontSize: "0.8rem",
-          boxShadow: isSpeaking
-            ? `0 0 0 4px ${primaryColor}33, 0 6px 20px rgba(0,0,0,0.22)`
-            : "0 6px 20px rgba(0,0,0,0.2)",
-          cursor: "pointer",
-          display: "flex",
-          alignItems: "center",
-          gap: "0.4rem",
-        }}
-      >
-        <span style={{ fontSize: "1.1rem" }}>👨‍💼</span>
-        <span>{displaySalesmanName}</span>
-      </button>
+      </div>
     );
   }
 
@@ -292,6 +375,29 @@ export default function AssistantPanel({
         </button>
       </div>
 
+      {/* Voice / Text segmented mode switcher bar */}
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: "0.35rem",
+          marginTop: "0.35rem",
+        }}
+      >
+        {renderModeSwitch(true)}
+        <span
+          data-testid="interaction-mode-badge"
+          style={{
+            fontSize: "0.66rem",
+            fontWeight: 700,
+            color: interactionMode === "text" ? primaryColor : "#6b7280",
+          }}
+        >
+          {interactionMode === "text" ? "Text reply only" : "Voice + Text"}
+        </span>
+      </div>
+
       {/* Small character on desktop */}
       {!isNarrow && (
         <div style={{ display: "flex", justifyContent: "center", marginTop: "0.4rem" }}>
@@ -399,7 +505,7 @@ export default function AssistantPanel({
         </div>
       )}
 
-      {/* Text chat fallback / typing input */}
+      {/* Text chat / typing input */}
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -411,6 +517,7 @@ export default function AssistantPanel({
         style={{ display: "flex", gap: "0.35rem", marginTop: "0.5rem" }}
       >
         <input
+          ref={textInputRef}
           type="text"
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
@@ -421,7 +528,7 @@ export default function AssistantPanel({
             minWidth: 0,
             padding: "0.4rem 0.55rem",
             borderRadius: "8px",
-            border: "1px solid #d1d5db",
+            border: interactionMode === "text" ? `1.5px solid ${primaryColor}` : "1px solid #d1d5db",
             fontSize: "0.74rem",
             color: "#111827",
             background: "#ffffff",
@@ -448,26 +555,55 @@ export default function AssistantPanel({
         </button>
       </form>
 
-      {/* Mic On/Off + Shop Manually controls */}
-      <div style={{ display: "flex", gap: "0.4rem", marginTop: "0.45rem" }}>
+      {/* Mic On/Off (Voice mode), Pause/Resume & Shop Manually controls */}
+      <div style={{ display: "flex", gap: "0.35rem", marginTop: "0.45rem" }}>
+        {interactionMode === "voice" && (
+          <button
+            type="button"
+            onClick={onToggleMic}
+            aria-pressed={isListening}
+            aria-label={isListening ? "Turn microphone off" : "Turn microphone on"}
+            style={{
+              flex: 1,
+              padding: "0.42rem 0.35rem",
+              borderRadius: "8px",
+              border: isListening ? `1px solid ${primaryColor}` : "1px solid #d1d5db",
+              background: isListening ? `${primaryColor}12` : "#f9fafb",
+              color: isListening ? primaryColor : "#4b5563",
+              fontSize: "0.7rem",
+              fontWeight: 700,
+              cursor: "pointer",
+              whiteSpace: "nowrap",
+            }}
+          >
+            {isListening ? "🎙️ Mic On" : "🎤 Mic Off"}
+          </button>
+        )}
         <button
           type="button"
-          onClick={onToggleMic}
-          aria-pressed={isListening}
-          aria-label={isListening ? "Turn microphone off" : "Turn microphone on"}
+          data-testid="pipeline-pause-btn"
+          onClick={() => {
+            if (isStopped || isPaused) {
+              onResume?.();
+            } else if (onPause) {
+              onPause();
+            } else {
+              onTogglePause();
+            }
+          }}
           style={{
-            flex: 1,
-            padding: "0.45rem 0.4rem",
+            padding: "0.42rem 0.45rem",
             borderRadius: "8px",
-            border: isListening ? `1px solid ${primaryColor}` : "1px solid #d1d5db",
-            background: isListening ? `${primaryColor}12` : "#f9fafb",
-            color: isListening ? primaryColor : "#4b5563",
-            fontSize: "0.72rem",
+            border: "1px solid #d1d5db",
+            background: isStopped || isPaused ? "#fef3c7" : "#f9fafb",
+            color: isStopped || isPaused ? "#92400e" : "#374151",
+            fontSize: "0.7rem",
             fontWeight: 700,
             cursor: "pointer",
+            whiteSpace: "nowrap",
           }}
         >
-          {isListening ? "🎙️ Mic On" : "🎤 Mic Off"}
+          {isStopped || isPaused ? "▶ Resume" : "⏸ Pause"}
         </button>
         <button
           type="button"
@@ -477,14 +613,15 @@ export default function AssistantPanel({
           }}
           style={{
             flex: 1,
-            padding: "0.45rem 0.4rem",
+            padding: "0.42rem 0.35rem",
             borderRadius: "8px",
             border: `1px solid ${primaryColor}40`,
             background: "transparent",
             color: primaryColor,
-            fontSize: "0.72rem",
+            fontSize: "0.7rem",
             fontWeight: 700,
             cursor: "pointer",
+            whiteSpace: "nowrap",
           }}
         >
           Shop Manually

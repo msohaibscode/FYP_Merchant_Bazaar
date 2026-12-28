@@ -222,6 +222,7 @@ function PipelineSalesmanExperience({
   const [manualMode, setManualMode] = useState(false);
   const [paused, setPaused] = useState(false);
   const [voiceEnabled, setVoiceEnabled] = useState(false);
+  const [interactionMode, setInteractionMode] = useState<"voice" | "text">("voice");
   const [selectedVoiceId, setSelectedVoiceId] = useState<string | null>(null);
   const [pendingRedirectName, setPendingRedirectName] = useState<string | null>(null);
   const redirectTriggeredRef = useRef(false);
@@ -263,10 +264,27 @@ function PipelineSalesmanExperience({
     salesmanName: configuredPersona.name,
     preferredVoices,
     isWelcomeStage: stage === "WELCOME",
+    interactionMode,
     onCustomerNameDetected: handleBackendCustomerName,
     onManualShoppingRequested: () => activateManualModeRef.current(),
     onCorePayload: (data) => emitPipelineBackendEvents(core, data),
+    onPauseRequested: () => core.emit("pause", {}),
+    onResumeRequested: () => core.emit("resume", {}),
   });
+
+  const switchInteractionMode = useCallback(
+    (nextMode: "voice" | "text") => {
+      if (nextMode === interactionMode) return;
+      setInteractionMode(nextMode);
+      if (nextMode === "text") {
+        if (voice.isListening) voice.toggleMic();
+        voice.stopSpeaking();
+      } else {
+        voice.startMic({ userInitiated: true });
+      }
+    },
+    [interactionMode, voice],
+  );
 
   // Restore persisted per-store experience flags (session storage only).
   // One-time mount initialization of session-scoped UI flags; no cascading
@@ -404,7 +422,7 @@ function PipelineSalesmanExperience({
   // Respect explicit user Mic Off (`voice.micManuallyOff`) — never fight user controls
   useEffect(() => {
     if (stage !== "SHOPPING") return;
-    if (agentDisabled || manualMode || paused || voice.isStopped || voice.micManuallyOff) return;
+    if (agentDisabled || manualMode || paused || interactionMode === "text" || voice.isStopped || voice.micManuallyOff) return;
     if (!voice.isSpeaking && !voice.isListening) {
       const t = window.setTimeout(() => {
         if (!voice.isSpeaking && !voice.isStopped && !voice.micManuallyOff) {
@@ -414,7 +432,7 @@ function PipelineSalesmanExperience({
       }, 200);
       return () => window.clearTimeout(t);
     }
-  }, [stage, agentDisabled, manualMode, paused, voice.isStopped, voice.micManuallyOff, voice.isSpeaking, voice.isListening, voice]);
+  }, [stage, agentDisabled, manualMode, paused, interactionMode, voice.isStopped, voice.micManuallyOff, voice.isSpeaking, voice.isListening, voice]);
 
   // Optional typed-name submission — immediately moves to store and greets by name.
   const submitName = useCallback(
@@ -599,18 +617,27 @@ function PipelineSalesmanExperience({
       isPaused={paused || voice.isStopped}
       isStopped={voice.isStopped}
       isSending={voice.isHandlingChat}
+      interactionMode={interactionMode}
       lang={voice.lang}
       selectedVoiceId={selectedVoiceId}
       actions={actions}
+      onChangeInteractionMode={switchInteractionMode}
       onToggleMic={voice.toggleMic}
       onSendMessage={voice.sendTextMessage}
       onToggleMute={voice.toggleMute}
       onStopSpeaking={voice.stopSpeaking}
       onTogglePause={togglePause}
-      onResume={() => voice.resumeFromStop()}
+      onPause={() => {
+        core.emit("pause", {});
+        voice.pauseFromUi();
+      }}
+      onResume={() => {
+        core.emit("resume", {});
+        voice.resumeFromStop();
+      }}
       onPanelCollapse={() => voice.clearTranscriptState()}
       onPanelReopen={() => {
-        if (!voice.isListening && !voice.isSpeaking && !voice.isStopped && !voice.micManuallyOff) {
+        if (interactionMode !== "text" && !voice.isListening && !voice.isSpeaking && !voice.isStopped && !voice.micManuallyOff) {
           console.log("[Voice][PanelReopen] Restarting mic after panel reopen");
           voice.startMic();
         }
