@@ -346,7 +346,8 @@ export default function SplitAuthView({
                     style={{ width: "100%", marginTop: "0.35rem" }}
                     disabled={loading}
                   >
-                    {loading ? "Signing in..." : "Sign in to Dashboard"}
+                    {loading && <span className="mb-btn-spinner" aria-hidden="true" />}
+                    <span>{loading ? "Signing in..." : "Sign in to Dashboard"}</span>
                   </button>
                 </form>
               ) : (
@@ -486,7 +487,8 @@ export default function SplitAuthView({
                     style={{ width: "100%", marginTop: "0.35rem" }}
                     disabled={loading}
                   >
-                    {loading ? "Creating your store..." : "Create My Store"}
+                    {loading && <span className="mb-btn-spinner" aria-hidden="true" />}
+                    <span>{loading ? "Creating your store..." : "Create My Store"}</span>
                   </button>
                 </form>
               )}

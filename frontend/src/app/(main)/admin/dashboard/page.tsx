@@ -715,12 +715,18 @@ export default function AdminDashboardPage() {
                                 border: u.is_active ? "1px solid #fca5a5" : "1px solid #E0A400",
                                 backgroundColor: u.is_active ? "#ffffff" : "#F5B700",
                                 color: u.is_active ? "#dc2626" : "#111827",
-                                cursor: "pointer"
+                                cursor: "pointer",
+                                display: "inline-flex",
+                                alignItems: "center",
+                                gap: "0.4rem"
                               }}
                             >
-                              {togglingId === u.id
-                                ? (u.is_active ? "Suspending..." : "Activating...")
-                                : (u.is_active ? "Suspend" : "Activate")}
+                              {togglingId === u.id && <span className="mb-btn-spinner" aria-hidden="true" />}
+                              <span>
+                                {togglingId === u.id
+                                  ? (u.is_active ? "Suspending..." : "Activating...")
+                                  : (u.is_active ? "Suspend" : "Activate")}
+                              </span>
                             </button>
                             <button
                               type="button"
@@ -790,12 +796,18 @@ export default function AdminDashboardPage() {
                             border: u.is_active ? "1px solid #fca5a5" : "1px solid #E0A400",
                             backgroundColor: u.is_active ? "#ffffff" : "#F5B700",
                             color: u.is_active ? "#dc2626" : "#111827",
-                            cursor: "pointer"
+                            cursor: "pointer",
+                            display: "inline-flex",
+                            alignItems: "center",
+                            gap: "0.35rem"
                           }}
                         >
-                          {togglingId === u.id
-                            ? (u.is_active ? "Suspending..." : "Activating...")
-                            : (u.is_active ? "Suspend" : "Activate")}
+                          {togglingId === u.id && <span className="mb-btn-spinner" aria-hidden="true" />}
+                          <span>
+                            {togglingId === u.id
+                              ? (u.is_active ? "Suspending..." : "Activating...")
+                              : (u.is_active ? "Suspend" : "Activate")}
+                          </span>
                         </button>
                         <button
                           type="button"
