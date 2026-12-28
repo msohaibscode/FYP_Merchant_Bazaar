@@ -9,6 +9,10 @@ import {
   VoiceTransport,
 } from "@/services/voiceTransport";
 import {
+  DEFAULT_SALESMAN_NAME,
+  resolveFrontendPersona,
+} from "@/components/salesman/salesmanCore";
+import {
   extractCustomerName,
   formatSalesmanName,
   isSemanticStopCommand,
@@ -62,6 +66,7 @@ export function isHoldOrStopCommand(text: string): boolean {
 export interface UseVoiceSalesmanOptions {
   preferredVoices?: { urdu: string; english: string } | null;
   onCustomerNameDetected?: (name: string) => void;
+  onCorePayload?: (data: any) => void;
   isWelcomeStage?: boolean;
 }
 
@@ -78,7 +83,7 @@ export function useVoiceSalesman(subdomain: string, options?: UseVoiceSalesmanOp
   const [isStopped, setIsStopped] = useState(false);
   const [autoplayBlocked, setAutoplayBlocked] = useState(false);
   const [detectedCustomerName, setDetectedCustomerName] = useState<string | null>(null);
-  const [salesmanName, setSalesmanName] = useState("Salesman");
+  const [salesmanName, setSalesmanName] = useState(DEFAULT_SALESMAN_NAME);
   const [salesmanGender, setSalesmanGender] = useState<"male" | "female">(() => {
     if (typeof window !== "undefined") {
       const saved = localStorage.getItem(`mb_salesman_gender_${subdomain}`);
@@ -120,7 +125,7 @@ export function useVoiceSalesman(subdomain: string, options?: UseVoiceSalesmanOp
   const isHandlingChatRef = useRef<boolean>(false);
   const chatHistoryRef = useRef<ChatMessage[]>([]);
   const langRef = useRef<"ur-PK" | "en-US">("ur-PK");
-  const salesmanNameRef = useRef<string>("Salesman");
+  const salesmanNameRef = useRef<string>(DEFAULT_SALESMAN_NAME);
   const salesmanGenderRef = useRef<"male" | "female">("male");
   const preferredVoicesRef = useRef<{ urdu: string; english: string } | null>(
     options?.preferredVoices ?? null
@@ -137,6 +142,9 @@ export function useVoiceSalesman(subdomain: string, options?: UseVoiceSalesmanOp
   } | null>(null);
   const onCustomerNameDetectedRef = useRef<((name: string) => void) | undefined>(
     options?.onCustomerNameDetected
+  );
+  const onCorePayloadRef = useRef<((data: any) => void) | undefined>(
+    options?.onCorePayload
   );
   const fallbackSessionIdRef = useRef<string>(
     `s-${Math.random().toString(36).slice(2)}-${Date.now()}`
@@ -193,6 +201,10 @@ export function useVoiceSalesman(subdomain: string, options?: UseVoiceSalesmanOp
     onCustomerNameDetectedRef.current = options?.onCustomerNameDetected;
   }, [options?.onCustomerNameDetected]);
 
+  useEffect(() => {
+    onCorePayloadRef.current = options?.onCorePayload;
+  }, [options?.onCorePayload]);
+
   // Ref-bridged handlers so transport callbacks always see latest hook closures
   const handleUserSpeechRef = useRef<(message: string) => Promise<void>>(async () => {});
   const playSpeechRef = useRef<
@@ -225,19 +237,15 @@ export function useVoiceSalesman(subdomain: string, options?: UseVoiceSalesmanOp
         return [];
       }
 
-      const isMale = salesmanGenderRef.current !== "female";
-      let targetVoice = lockedVoiceRef.current || "ur-PK-AsadNeural";
+      const persona = resolveFrontendPersona(salesmanGenderRef.current, salesmanNameRef.current);
+      let targetVoice = lockedVoiceRef.current || persona.urduVoice;
       if (preferredVoicesRef.current) {
         targetVoice =
           langRef.current === "ur-PK"
             ? preferredVoicesRef.current.urdu
             : preferredVoicesRef.current.english;
       } else if (!lockedVoiceRef.current) {
-        if (langRef.current === "ur-PK") {
-          targetVoice = isMale ? "ur-PK-AsadNeural" : "ur-PK-UzmaNeural";
-        } else {
-          targetVoice = isMale ? "en-US-AndrewNeural" : "en-US-AvaNeural";
-        }
+        targetVoice = langRef.current === "ur-PK" ? persona.urduVoice : persona.englishVoice;
       }
       const sourceForTts = (ttsTextOverride || text).replace(/[*_#`~>\[\]]/g, "").trim();
       if (!sourceForTts) return [];
@@ -579,7 +587,7 @@ export function useVoiceSalesman(subdomain: string, options?: UseVoiceSalesmanOp
           holdingTimerRef.current = null;
         }
         if (res.data.salesman_name) {
-          setSalesmanName(formatSalesmanName(res.data.salesman_name, "Salesman"));
+          setSalesmanName(formatSalesmanName(res.data.salesman_name, DEFAULT_SALESMAN_NAME));
         }
 
         // Silent / Stop / Side-talk handling
@@ -665,6 +673,7 @@ export function useVoiceSalesman(subdomain: string, options?: UseVoiceSalesmanOp
           setDetectedCustomerName(res.data.customer_name);
           onCustomerNameDetectedRef.current?.(res.data.customer_name);
         }
+        onCorePayloadRef.current?.(res.data);
 
         setSalesmanReply(reply);
         chatHistoryRef.current.push({ role: "assistant", content: reply });
@@ -1251,7 +1260,7 @@ export function useVoiceSalesman(subdomain: string, options?: UseVoiceSalesmanOp
         if (!isMounted) return;
         clearTimeout(quickWelcomeTimer);
         if (res.data.salesman_name) {
-          setSalesmanName(formatSalesmanName(res.data.salesman_name, "Salesman"));
+          setSalesmanName(formatSalesmanName(res.data.salesman_name, DEFAULT_SALESMAN_NAME));
         }
         if (res.data.voice && !preferredVoicesRef.current) {
           lockedVoiceRef.current = res.data.voice;

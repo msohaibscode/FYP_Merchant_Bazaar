@@ -14,16 +14,10 @@ from app.models.store import Store
 logger = logging.getLogger("assistant")
 from app.models.product import Product, ProductStatus
 from app.dependencies.auth import get_current_seller
-from app.services import store_service, knowledge_service, groq_service, pdf_service
+from app.services import store_service, knowledge_service, groq_service, pdf_service, salesman_core
 from app.services.conversation_context_service import conversation_context_service, extract_customer_name
 from app.services.addressedness_service import addressedness_service
-from app.services.tts_service import (
-    tts_service,
-    DEFAULT_VOICE,
-    DEFAULT_FEMALE_VOICE,
-    MALE_ENGLISH_VOICE,
-    FEMALE_ENGLISH_VOICE,
-)
+from app.services.tts_service import tts_service
 from app.services.urdu_script_service import (
     build_welcome_texts,
     has_urdu_script,
@@ -119,11 +113,8 @@ _STORE_DATA_CACHE: dict = {}  # cleared on restart & invalidated on store/knowle
 
 
 def _to_display_name(raw: str | None) -> str:
-    """Capitalizes multi-word salesman names cleanly (e.g. 'ahamd' -> 'Ahamd')."""
-    txt = (raw or "Asad").strip()
-    if not txt:
-        return "Asad"
-    return " ".join((w[0].upper() + w[1:]) if len(w) > 1 else w.upper() for w in txt.split())
+    """Capitalizes multi-word salesman names cleanly using unified SalesmanCore default."""
+    return salesman_core.format_salesman_name(raw)
 
 
 def _normalize_cat_tokens(val: str) -> set[str]:
@@ -558,7 +549,7 @@ _COMMON_PHRASE_PAIRS = [
 ]
 
 
-async def prewarm_common_phrases(voice: str = DEFAULT_VOICE) -> None:
+async def prewarm_common_phrases(voice: str = salesman_core.GENDER_PERSONA_TABLE["male"]["urdu_voice"]) -> None:
     """Background pre-warms frequent short phrases so TTS cache hits are instant (0ms)."""
     global _COMMON_PHRASES_PREWARMED
     if _COMMON_PHRASES_PREWARMED:
@@ -617,18 +608,14 @@ async def prewarm_welcome_cache(store: Store, knowledge=None, db: Session | None
     if not store:
         return {"warmed": False}
     store_name = store.name or "our store"
-    salesman_name = (knowledge.salesman_name if knowledge and knowledge.salesman_name else "Asad")
-    salesman_gender = (
-        knowledge.salesman_gender.lower().strip()
-        if knowledge and knowledge.salesman_gender
-        else "male"
-    )
-    is_female = salesman_gender == "female"
+    persona = salesman_core.resolve_salesman_persona(knowledge)
+    salesman_name = persona.name
+    salesman_gender = persona.gender
 
     warmed_voices = []
     for lang, voice in (
-        ("ur-PK", DEFAULT_FEMALE_VOICE if is_female else DEFAULT_VOICE),
-        ("en-US", FEMALE_ENGLISH_VOICE if is_female else MALE_ENGLISH_VOICE),
+        ("ur-PK", persona.urdu_voice),
+        ("en-US", persona.english_voice),
     ):
         display_msg, tts_msg = build_welcome_texts(
             store_name=store_name,
@@ -663,7 +650,7 @@ async def prewarm_welcome_cache(store: Store, knowledge=None, db: Session | None
             top_prods = db.scalars(
                 select(Product).where(Product.store_id == store.id, Product.status == ProductStatus.ACTIVE).limit(5)
             ).all()
-            target_v = DEFAULT_FEMALE_VOICE if is_female else DEFAULT_VOICE
+            target_v = persona.urdu_voice
             asyncio.create_task(prewarm_common_phrases(target_v))
             if top_prods:
                 async def _warm_publish_prods():
@@ -686,7 +673,7 @@ async def prewarm_welcome_cache(store: Store, knowledge=None, db: Session | None
 # ── Public TTS Endpoint ───────────────────────────────────────────────────────
 
 @router.get("/public/tts", summary="Real-time Voice TTS Audio Stream")
-async def stream_salesman_tts(text: str = Query(..., min_length=1), voice: str = "ur-PK-AsadNeural"):
+async def stream_salesman_tts(text: str = Query(..., min_length=1), voice: str = salesman_core.GENDER_PERSONA_TABLE["male"]["urdu_voice"]):
     """Streams realistic human speech audio (MP3) in Pakistani Urdu or English with LRU caching."""
     clean_text = groq_service.clean_for_speech(text)
     if not clean_text:
@@ -744,14 +731,17 @@ async def get_welcome_greeting(
     store_name = store.name if store else "our store"
 
     knowledge = knowledge_service.get_or_create_knowledge(db, store.id) if store else None
-    salesman_name = _to_display_name(knowledge.salesman_name if knowledge and knowledge.salesman_name else "Asad")
-    salesman_gender = (knowledge.salesman_gender.lower().strip() if knowledge and knowledge.salesman_gender else "male")
+    voice_mode = salesman_core.normalize_voice_mode(getattr(knowledge, "voice_mode", None) if knowledge else None)
+    if voice_mode == "elevenlabs":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This store is configured for ElevenLabs Realtime mode, not pipeline.",
+        )
 
-    is_english = bool(language and "en" in language.lower())
-    if salesman_gender == "female":
-        default_voice = FEMALE_ENGLISH_VOICE if is_english else DEFAULT_FEMALE_VOICE
-    else:
-        default_voice = MALE_ENGLISH_VOICE if is_english else DEFAULT_VOICE
+    persona = salesman_core.resolve_salesman_persona(knowledge)
+    salesman_name = persona.name
+    salesman_gender = persona.gender
+    default_voice = persona.voice_for_language(language)
 
     voice = tts_service.get_locked_voice(safe_session_id, language) or default_voice
 
@@ -832,8 +822,19 @@ async def get_welcome_greeting(
         "store_name": store_name,
         "salesman_name": salesman_name,
         "salesman_gender": salesman_gender,
-        "voice_mode": (getattr(knowledge, "voice_mode", None) or "pipeline") if knowledge else "pipeline",
+        "voice_mode": voice_mode,
         "audio_url": audio_url_value,
+        "core_event": salesman_core.make_core_event(
+            "greeting",
+            clean_subdomain,
+            session_id=safe_session_id,
+            payload={
+                "salesman_name": salesman_name,
+                "salesman_gender": salesman_gender,
+                "voice": used_voice,
+                "reply": welcome_msg,
+            },
+        ),
     }
 
 
@@ -897,8 +898,7 @@ async def chat_with_salesman(
     # ── Store Data (cached 5 minutes) ──────────────────────────────────────
     cached = _STORE_DATA_CACHE.get(clean_subdomain)
     if cached and cached[0] > now_ts:
-        _, store_id, store_name, system_prompt, salesman_name, salesman_gender = cached
-        salesman_name = _to_display_name(salesman_name)
+        _, store_id, store_name, system_prompt, persona, voice_mode = cached
     else:
         store = db.scalar(select(Store).where(Store.slug == clean_subdomain))
         if not store:
@@ -906,8 +906,8 @@ async def chat_with_salesman(
         store_id = store.id
         store_name = store.name
         knowledge = knowledge_service.get_or_create_knowledge(db, store.id)
-        salesman_name = _to_display_name(knowledge.salesman_name if knowledge and knowledge.salesman_name else "Asad")
-        salesman_gender = (knowledge.salesman_gender if knowledge and knowledge.salesman_gender else "male")
+        persona = salesman_core.resolve_salesman_persona(knowledge)
+        voice_mode = salesman_core.normalize_voice_mode(getattr(knowledge, "voice_mode", None) if knowledge else None)
         products = db.scalars(
             select(Product)
             .where(Product.store_id == store.id, Product.status == ProductStatus.ACTIVE)
@@ -915,8 +915,17 @@ async def chat_with_salesman(
         ).all()
         system_prompt = knowledge_service.build_salesman_system_prompt(store, knowledge, products)
         _STORE_DATA_CACHE[clean_subdomain] = (
-            now_ts + 300, store_id, store_name, system_prompt, salesman_name, salesman_gender
-        )    # ── Module 11: prompt-injection guard (trusted pre-LLM enforcement) ────
+            now_ts + 300, store_id, store_name, system_prompt, persona, voice_mode
+        )
+
+    if voice_mode == "elevenlabs":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This store is configured for ElevenLabs Realtime mode, not pipeline.",
+        )
+
+    salesman_name = persona.name
+    salesman_gender = persona.gender    # ── Module 11: prompt-injection guard (trusted pre-LLM enforcement) ────
     guard = prompt_guard.inspect(req.message, req.language or "ur-PK")
     latencies.mark("guard_ms")
     if guard.blocked:
@@ -958,12 +967,9 @@ async def chat_with_salesman(
             metrics=latencies.to_dict(),
         )
 
-    # ── Voice/TTS Selection (respects session voice lock) ──────────────────
+    # ── Voice/TTS Selection (respects session voice lock & unified gender) ─
     is_english = bool(req.language and "en" in req.language.lower())
-    if salesman_gender == "female":
-        default_voice = FEMALE_ENGLISH_VOICE if is_english else DEFAULT_FEMALE_VOICE
-    else:
-        default_voice = MALE_ENGLISH_VOICE if is_english else DEFAULT_VOICE
+    default_voice = persona.voice_for_language(req.language or "ur-PK")
     voice = tts_service.get_locked_voice(req.session_id, req.language or "ur-PK") or default_voice
 
     # ── Addressedness Gate ─────────────────────────────────────────────────
@@ -1436,6 +1442,12 @@ async def chat_with_salesman(
             suggested_action=None,
             audio_url=fallback_audio_url,
             tool_call=rescue_payload,
+            core_events=salesman_core.tool_call_to_core_events(
+                rescue_payload,
+                clean_subdomain,
+                session_id=req.session_id,
+                newly_detected_name=detected_customer_name if newly_detected_name else None,
+            ),
             correlation_id=correlation_id,
             error_category=category,
             degraded_mode="text_only" if not fallback_audio_url else None,
@@ -1568,6 +1580,12 @@ async def chat_with_salesman(
         audio_urls=audio_urls,
         customer_name=detected_customer_name,
         tool_call=tool_call_payload,
+        core_events=salesman_core.tool_call_to_core_events(
+            tool_call_payload,
+            clean_subdomain,
+            session_id=req.session_id,
+            newly_detected_name=detected_customer_name if newly_detected_name else None,
+        ),
         correlation_id=correlation_id,
         error_category=None,
         degraded_mode=None if audio_url else "text_only",

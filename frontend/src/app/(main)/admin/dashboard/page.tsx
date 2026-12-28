@@ -25,6 +25,7 @@ interface AdminStore {
   name: string;
   slug: string;
   status: string;
+  voice_mode: "pipeline" | "elevenlabs";
   seller_name: string;
   seller_email: string;
   products_count: number;
@@ -129,6 +130,29 @@ export default function AdminDashboardPage() {
       setStats(statsRes.data);
     } catch (err) {
       alert("Failed to update store status. Please try again.");
+    } finally {
+      setTogglingId(null);
+    }
+  };
+
+  const handleChangeStoreVoiceMode = async (
+    storeId: string,
+    storeName: string,
+    nextMode: "pipeline" | "elevenlabs",
+  ) => {
+    try {
+      setTogglingId(storeId);
+      setActionNotice(null);
+      await api.put(`/admin/stores/${storeId}/voice-mode`, { voice_mode: nextMode });
+      setStores((prev) =>
+        prev.map((s) => (s.id === storeId ? { ...s, voice_mode: nextMode } : s))
+      );
+      setActionNotice({
+        type: "success",
+        text: `${storeName} voice engine switched to ${nextMode === "elevenlabs" ? "ElevenLabs Realtime" : "Free Pipeline"}.`,
+      });
+    } catch (err: any) {
+      alert(err?.response?.data?.detail || "Failed to update store voice mode.");
     } finally {
       setTogglingId(null);
     }
@@ -492,13 +516,14 @@ export default function AdminDashboardPage() {
                       <th style={{ padding: "0.75rem 1rem", fontWeight: 600 }}>Orders</th>
                       <th style={{ padding: "0.75rem 1rem", fontWeight: 600 }}>Revenue</th>
                       <th style={{ padding: "0.75rem 1rem", fontWeight: 600 }}>Status</th>
+                      <th style={{ padding: "0.75rem 1rem", fontWeight: 600 }}>Voice Engine</th>
                       <th style={{ padding: "0.75rem 1rem", textAlign: "right", fontWeight: 600 }}>Action</th>
                     </tr>
                   </thead>
                   <tbody>
                     {filteredStores.length === 0 ? (
                       <tr>
-                        <td colSpan={7} style={{ padding: "2.5rem", textAlign: "center", color: "#9ca3af" }}>
+                        <td colSpan={8} style={{ padding: "2.5rem", textAlign: "center", color: "#9ca3af" }}>
                           No stores match your search query.
                         </td>
                       </tr>
@@ -539,6 +564,34 @@ export default function AdminDashboardPage() {
                             }}>
                               {s.status === "published" ? "Live" : "Draft"}
                             </span>
+                          </td>
+                          <td style={{ padding: "0.9rem 1rem" }}>
+                            <select
+                              aria-label={`Voice engine for ${s.slug}`}
+                              data-testid={`admin-voice-mode-${s.slug}`}
+                              value={s.voice_mode === "elevenlabs" ? "elevenlabs" : "pipeline"}
+                              disabled={togglingId === s.id}
+                              onChange={(e) =>
+                                void handleChangeStoreVoiceMode(
+                                  s.id,
+                                  s.name,
+                                  e.target.value === "elevenlabs" ? "elevenlabs" : "pipeline",
+                                )
+                              }
+                              style={{
+                                padding: "0.35rem 0.55rem",
+                                borderRadius: "8px",
+                                border: "1px solid #d1d5db",
+                                fontSize: "0.78rem",
+                                fontWeight: 600,
+                                color: s.voice_mode === "elevenlabs" ? "#065f46" : "#111827",
+                                backgroundColor: s.voice_mode === "elevenlabs" ? "#ecfdf5" : "#ffffff",
+                                cursor: togglingId === s.id ? "wait" : "pointer",
+                              }}
+                            >
+                              <option value="pipeline">Free Pipeline</option>
+                              <option value="elevenlabs">ElevenLabs Realtime</option>
+                            </select>
                           </td>
                           <td style={{ padding: "0.9rem 1rem", textAlign: "right" }}>
                             <button
@@ -600,8 +653,37 @@ export default function AdminDashboardPage() {
                         </span>
                       </div>
 
-                      <div style={{ fontSize: "0.8rem", color: "#4b5563", marginBottom: "0.75rem" }}>
+                      <div style={{ fontSize: "0.8rem", color: "#4b5563", marginBottom: "0.5rem" }}>
                         Seller: {s.seller_name} ({s.seller_email})
+                      </div>
+
+                      <div style={{ marginBottom: "0.65rem", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "0.5rem" }}>
+                        <span style={{ fontSize: "0.75rem", color: "#6b7280", fontWeight: 600 }}>Voice Engine</span>
+                        <select
+                          aria-label={`Mobile voice engine for ${s.slug}`}
+                          data-testid={`admin-mobile-voice-mode-${s.slug}`}
+                          value={s.voice_mode === "elevenlabs" ? "elevenlabs" : "pipeline"}
+                          disabled={togglingId === s.id}
+                          onChange={(e) =>
+                            void handleChangeStoreVoiceMode(
+                              s.id,
+                              s.name,
+                              e.target.value === "elevenlabs" ? "elevenlabs" : "pipeline",
+                            )
+                          }
+                          style={{
+                            padding: "0.3rem 0.5rem",
+                            borderRadius: "7px",
+                            border: "1px solid #d1d5db",
+                            fontSize: "0.76rem",
+                            fontWeight: 600,
+                            color: s.voice_mode === "elevenlabs" ? "#065f46" : "#111827",
+                            backgroundColor: s.voice_mode === "elevenlabs" ? "#ecfdf5" : "#ffffff",
+                          }}
+                        >
+                          <option value="pipeline">Free Pipeline</option>
+                          <option value="elevenlabs">ElevenLabs Realtime</option>
+                        </select>
                       </div>
 
                       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "0.75rem", paddingTop: "0.65rem", borderTop: "1px solid #e5e7eb" }}>

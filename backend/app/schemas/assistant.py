@@ -7,7 +7,6 @@ from datetime import datetime
 class StoreKnowledgeUpdate(BaseModel):
     salesman_name: Optional[str] = Field(None, max_length=100)
     salesman_gender: Optional[str] = Field("male", max_length=20)
-    voice_mode: Optional[Literal["pipeline", "elevenlabs"]] = Field("pipeline")
     max_discount_percent: Optional[int] = Field(None, ge=0, le=100)
     business_description: Optional[str] = Field(None, max_length=5000)
     return_policy: Optional[str] = Field(None, max_length=3000)
@@ -113,6 +112,7 @@ class SalesmanChatResponse(BaseModel):
     salesman_name: Optional[str] = None
     # Backward-compatible: None when AI responds with text only
     tool_call: Optional[ToolCallPayload] = None
+    core_events: Optional[List[Dict[str, Any]]] = None
     # Module 11 observability / graceful-degradation fields (all optional)
     correlation_id: Optional[str] = None
     error_category: Optional[str] = None

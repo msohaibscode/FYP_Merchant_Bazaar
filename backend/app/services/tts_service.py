@@ -7,17 +7,18 @@ import edge_tts
 
 from app.config import settings
 from app.services import provider_resilience
+from app.services.salesman_core import GENDER_PERSONA_TABLE
 from app.services.usage_monitor import usage_monitor, PLATFORM_TENANT
 from app.services.urdu_script_service import has_urdu_script, urdu_script_to_roman_fallback
 
 logger = logging.getLogger("tts_service")
 
-DEFAULT_VOICE = "ur-IN-SalmanNeural"
-DEFAULT_FEMALE_VOICE = "ur-IN-GulNeural"
-MALE_URDU_FALLBACK_VOICE = "ur-PK-AsadNeural"
-FEMALE_URDU_FALLBACK_VOICE = "en-US-AvaNeural"
-MALE_ENGLISH_VOICE = "en-US-AndrewNeural"
-FEMALE_ENGLISH_VOICE = "en-US-AvaNeural"
+DEFAULT_VOICE = GENDER_PERSONA_TABLE["male"]["urdu_voice"]
+DEFAULT_FEMALE_VOICE = GENDER_PERSONA_TABLE["female"]["urdu_voice"]
+MALE_URDU_FALLBACK_VOICE = "ur-IN-SalmanNeural"
+FEMALE_URDU_FALLBACK_VOICE = "ur-IN-GulNeural"
+MALE_ENGLISH_VOICE = GENDER_PERSONA_TABLE["male"]["english_voice"]
+FEMALE_ENGLISH_VOICE = GENDER_PERSONA_TABLE["female"]["english_voice"]
 DEFAULT_PER_VOICE_TIMEOUT_SECONDS = 2.4
 
 SUPPORTED_VOICES = {

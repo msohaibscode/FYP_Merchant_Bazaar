@@ -10,6 +10,11 @@ import AssistantPanel from "./AssistantPanel";
 import ElevenLabsRealtimeExperience from "./ElevenLabsRealtimeExperience";
 import { useSalesmanActions } from "./useSalesmanActions";
 import {
+  createSalesmanCore,
+  emitPipelineBackendEvents,
+  resolveFrontendPersona,
+} from "./salesmanCore";
+import {
   agentDisabledKey,
   customerNameKey,
   extractCustomerName,
@@ -50,9 +55,11 @@ export default function AISalesmanExperience({
   storeName: string;
   primaryColor?: string;
 }) {
-  const [voiceMode, setVoiceMode] = useState<"loading" | "pipeline" | "elevenlabs">("loading");
-  const [salesmanName, setSalesmanName] = useState<string>("Ahamd");
+  const [voiceMode, setVoiceMode] = useState<"loading" | "pipeline" | "elevenlabs" | "error">("loading");
+  const [salesmanName, setSalesmanName] = useState<string>("Asad");
+  const [salesmanGender, setSalesmanGender] = useState<"male" | "female">("male");
   const [customerName, setCustomerName] = useState<string | null>(null);
+  const [retryTick, setRetryTick] = useState(0);
 
   useEffect(() => {
     if (!subdomain) return;
@@ -64,20 +71,56 @@ export default function AISalesmanExperience({
       .get(`/assistant/elevenlabs/config/${subdomain}`)
       .then((res) => {
         if (!active) return;
-        const mode = res.data?.voice_mode === "elevenlabs" ? "elevenlabs" : "pipeline";
-        if (res.data?.salesman_name) setSalesmanName(String(res.data.salesman_name));
-        setVoiceMode(mode);
+        const rawMode = String(res.data?.voice_mode || "").trim().toLowerCase();
+        if (rawMode !== "elevenlabs" && rawMode !== "pipeline") {
+          setVoiceMode("error");
+          return;
+        }
+        const persona = resolveFrontendPersona(res.data?.salesman_gender, res.data?.salesman_name);
+        setSalesmanName(persona.name);
+        setSalesmanGender(persona.gender);
+        setVoiceMode(rawMode);
       })
       .catch(() => {
-        if (active) setVoiceMode("pipeline");
+        // Strictly NO silent fallback to another engine when config fails to load.
+        if (active) setVoiceMode("error");
       });
     return () => {
       active = false;
     };
-  }, [subdomain]);
+  }, [subdomain, retryTick]);
 
   if (voiceMode === "loading") {
     return null;
+  }
+
+  if (voiceMode === "error") {
+    return (
+      <button
+        type="button"
+        data-testid="salesman-config-error"
+        onClick={() => {
+          setVoiceMode("loading");
+          setRetryTick((n) => n + 1);
+        }}
+        style={{
+          position: "fixed",
+          bottom: "20px",
+          right: "20px",
+          zIndex: 9998,
+          background: "#fef2f2",
+          color: "#991b1b",
+          border: "1px solid #fecaca",
+          borderRadius: "9999px",
+          padding: "0.45rem 0.9rem",
+          fontSize: "0.78rem",
+          fontWeight: 700,
+          cursor: "pointer",
+        }}
+      >
+        Voice mode unavailable · Retry
+      </button>
+    );
   }
 
   if (voiceMode === "elevenlabs") {
@@ -86,6 +129,7 @@ export default function AISalesmanExperience({
         subdomain={subdomain}
         storeName={storeName}
         salesmanName={salesmanName}
+        salesmanGender={salesmanGender}
         primaryColor={primaryColor}
         customerName={customerName}
       />
@@ -96,6 +140,8 @@ export default function AISalesmanExperience({
     <PipelineSalesmanExperience
       subdomain={subdomain}
       storeName={storeName}
+      salesmanName={salesmanName}
+      salesmanGender={salesmanGender}
       primaryColor={primaryColor}
     />
   );
@@ -104,14 +150,31 @@ export default function AISalesmanExperience({
 function PipelineSalesmanExperience({
   subdomain,
   storeName,
+  salesmanName: configuredSalesmanName = "Asad",
+  salesmanGender = "male",
   primaryColor = "#1a5c38",
 }: {
   subdomain: string;
   storeName: string;
+  salesmanName?: string;
+  salesmanGender?: "male" | "female";
   primaryColor?: string;
 }) {
   const reducedMotion = useReducedMotion();
   const actions = useSalesmanActions(subdomain);
+  const configuredPersona = resolveFrontendPersona(salesmanGender, configuredSalesmanName);
+
+  const core = useMemo(
+    () =>
+      createSalesmanCore({
+        mode: "pipeline",
+        storeSlug: subdomain,
+        storeName,
+        salesmanName: configuredPersona.name,
+        salesmanGender: configuredPersona.gender,
+      }),
+    [subdomain, storeName, configuredPersona.name, configuredPersona.gender],
+  );
 
   const [stage, setStage] = useState<Stage>(() => {
     if (typeof window !== "undefined" && subdomain) {
@@ -144,23 +207,27 @@ function PipelineSalesmanExperience({
 
   const preferredVoices = useMemo(() => {
     const opt = findVoiceOption(selectedVoiceId);
-    return opt ? { urdu: opt.urduVoice, english: opt.englishVoice } : null;
-  }, [selectedVoiceId]);
+    // Guarantee configured male/female store persona never gets overridden by an opposite-gender browser preference
+    const expectedOptId = configuredPersona.gender === "female" ? "voice2" : "voice1";
+    const resolvedOpt = opt && opt.id === expectedOptId ? opt : findVoiceOption(expectedOptId);
+    return resolvedOpt ? { urdu: resolvedOpt.urduVoice, english: resolvedOpt.englishVoice } : null;
+  }, [selectedVoiceId, configuredPersona.gender]);
 
   const handleBackendCustomerName = useCallback(
     (name: string) => {
       if (!name || welcomeStateRef.current === "STORE_OPEN" || redirectTriggeredRef.current) return;
       if (!nameCapturedAtRef.current) nameCapturedAtRef.current = Date.now();
-      try { localStorage.setItem(customerNameKey(subdomain), name); } catch {}
+      core.emit("name_captured", { customer_name: name });
       setPendingRedirectName((prev) => prev || name);
     },
-    [subdomain],
+    [core],
   );
 
   const voice = useVoiceSalesman(subdomain, {
     preferredVoices,
     isWelcomeStage: stage === "WELCOME",
     onCustomerNameDetected: handleBackendCustomerName,
+    onCorePayload: (data) => emitPipelineBackendEvents(core, data),
   });
 
   // Restore persisted per-store experience flags (session storage only).
@@ -180,6 +247,7 @@ function PipelineSalesmanExperience({
         } else {
           logWelcomeTransition("GREETING");
           logWelcomeTransition("WAITING_FOR_NAME");
+          core.emit("greeting", { salesman_name: configuredPersona.name, salesman_gender: configuredPersona.gender });
         }
       }
       setAgentDisabled(sessionStorage.getItem(agentDisabledKey(subdomain)) === "1");
@@ -230,7 +298,7 @@ function PipelineSalesmanExperience({
 
   // Build a warm greeting using store name and salesman name.
   // Falls back to voice.salesmanReply when backend welcome is loaded.
-  const defaultGreeting = `Assalam-o-Alaikum! Main ${formatSalesmanName(voice.salesmanName, "Ahamd")} hoon. Aap ka naam kya hai?`;
+  const defaultGreeting = `Assalam-o-Alaikum! Main ${configuredPersona.name} hoon. Aap ka naam kya hai?`;
   const greetingReply =
     voice.salesmanReply &&
     voice.salesmanReply.length > 20 &&
@@ -250,6 +318,7 @@ function PipelineSalesmanExperience({
       }
       redirectTriggeredRef.current = true;
       const capturedAt = nameCapturedAtRef.current || Date.now();
+      core.emit("name_captured", { customer_name: name });
       logWelcomeTransition("NAME_CAPTURED", name);
       try { sessionStorage.setItem(welcomeKey(subdomain), "1"); } catch {}
       try { localStorage.setItem(customerNameKey(subdomain), name); } catch {}
@@ -337,38 +406,43 @@ function PipelineSalesmanExperience({
 
   const togglePause = useCallback(() => {
     if (paused) {
+      core.emit("resume", {});
       setPaused(false);
     } else {
       if (voice.isListening) voice.toggleMic();
       voice.stopSpeaking();
+      core.emit("pause", {});
       setPaused(true);
     }
-  }, [paused, voice]);
+  }, [paused, voice, core]);
 
   const disableAgent = useCallback(() => {
     if (voice.isListening) voice.toggleMic();
     voice.stopSpeaking();
+    core.emit("pause", { reason: "disabled" });
     setAgentDisabled(true);
     try { sessionStorage.setItem(agentDisabledKey(subdomain), "1"); } catch {}
-  }, [voice, subdomain]);
+  }, [voice, subdomain, core]);
 
   const activateManualMode = useCallback(() => {
     if (voice.isListening) voice.toggleMic();
     voice.stopSpeaking();
+    core.emit("manual_mode", { enabled: true });
     setManualMode(true);
     try { sessionStorage.setItem(manualModeKey(subdomain), "1"); } catch {}
-  }, [voice, subdomain]);
+  }, [voice, subdomain, core]);
 
   const reactivateAgent = useCallback(() => {
     setAgentDisabled(false);
     setManualMode(false);
     setPaused(false);
+    core.emit("resume", {});
     try {
       sessionStorage.removeItem(agentDisabledKey(subdomain));
       sessionStorage.removeItem(manualModeKey(subdomain));
     } catch {}
     voice.startMic();
-  }, [subdomain, voice]);
+  }, [subdomain, voice, core]);
 
   const previewVoice = useCallback(
     (voiceId: string) => {

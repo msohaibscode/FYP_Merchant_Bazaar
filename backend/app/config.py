@@ -32,6 +32,9 @@ class Settings(BaseSettings):
     ELEVENLABS_TOOL_SECRET: str = ""
     # JSON map of store_slug -> tool_secret, e.g. '{"sohaibstore":"..."}'
     ELEVENLABS_STORE_SECRETS: str = ""
+    # Optional gender-matched ElevenLabs voice IDs (when overrides are enabled on agent)
+    ELEVENLABS_MALE_VOICE_ID: str = ""
+    ELEVENLABS_FEMALE_VOICE_ID: str = ""
 
     # Module 11 — provider resilience budgets
     PROVIDER_TIMEOUT_SECONDS: float = 12.0

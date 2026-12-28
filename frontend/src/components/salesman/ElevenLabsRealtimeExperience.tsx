@@ -7,10 +7,14 @@ import { useReducedMotion } from "@/hooks/useReducedMotion";
 import AnimatedSalesmanCharacter from "./AnimatedSalesmanCharacter";
 import { ProductMiniCard, OrderCollectionCard } from "./PanelOverlays";
 import { useSalesmanActions } from "./useSalesmanActions";
-import { buildElevenLabsClientTools } from "./elevenlabsClientTools";
+import {
+  buildCoreClientTools,
+  createSalesmanCore,
+  resolveFrontendPersona,
+} from "./salesmanCore";
 import {
   customerNameKey,
-  formatSalesmanName,
+  extractCustomerName,
   resolveCharacterAnimation,
 } from "./salesmanState";
 
@@ -26,24 +30,27 @@ function ElevenLabsSessionInner({
   subdomain,
   storeName,
   salesmanName,
+  salesmanGender = "male",
   primaryColor,
   customerName,
 }: {
   subdomain: string;
   storeName: string;
   salesmanName: string;
+  salesmanGender?: "male" | "female";
   primaryColor: string;
   customerName: string | null;
 }) {
   const reducedMotion = useReducedMotion();
   const actions = useSalesmanActions(subdomain);
-  const displaySalesmanName = formatSalesmanName(salesmanName, "Ahamd");
+  const persona = resolveFrontendPersona(salesmanGender, salesmanName);
+  const displaySalesmanName = persona.name;
 
   // Collapsed side icon by default so storefront products remain unobstructed until tapped.
   const [collapsed, setCollapsed] = useState(true);
   const [isNarrow, setIsNarrow] = useState(false);
   const [paused, setPaused] = useState(false);
-  const pausedRef = useRef(false);
+  const [manualMode, setManualMode] = useState(false);
   const [, setLockedCategory] = useState<string | null>(null);
   const [isMuted, setIsMuted] = useState(false);
   const [connecting, setConnecting] = useState(false);
@@ -71,25 +78,46 @@ function ElevenLabsSessionInner({
     };
   }, []);
 
-  const setPausedSynced = useCallback((next: boolean) => {
-    pausedRef.current = next;
-    setPaused(next);
-  }, []);
-
-  const clientTools = useMemo(
+  const core = useMemo(
     () =>
-      buildElevenLabsClientTools({
-        getPaused: () => pausedRef.current,
-        setPaused: setPausedSynced,
-        setLockedCategory,
-        onStatusMessage: (msg) => {
-          setTranscriptLines((prev) => [
-            ...prev.slice(-14),
-            { id: `sys-${Date.now()}`, role: "agent", text: msg === "Paused" ? "Paused — waiting silently." : "Resumed." },
-          ]);
+      createSalesmanCore({
+        mode: "elevenlabs",
+        storeSlug: subdomain,
+        storeName,
+        salesmanName: persona.name,
+        salesmanGender: persona.gender,
+        customerName,
+        hooks: {
+          onPausedChange: setPaused,
+          onManualModeChange: setManualMode,
+          onCategoryChange: setLockedCategory,
+          onStatusMessage: (msg) => {
+            setTranscriptLines((prev) => [
+              ...prev.slice(-14),
+              {
+                id: `sys-${Date.now()}`,
+                role: "agent",
+                text:
+                  msg === "Paused"
+                    ? "Paused — waiting silently."
+                    : msg === "Manual Mode"
+                    ? "Manual browsing active."
+                    : "Resumed.",
+              },
+            ]);
+          },
         },
       }),
-    [setPausedSynced],
+    [subdomain, storeName, persona.name, persona.gender, customerName],
+  );
+
+  const clientTools = useMemo(() => buildCoreClientTools(core), [core]);
+
+  const setPausedSynced = useCallback(
+    (next: boolean) => {
+      core.emit(next ? "pause" : "resume", {});
+    },
+    [core],
   );
 
   const resolvedCustomerName = useMemo(() => {
@@ -104,16 +132,21 @@ function ElevenLabsSessionInner({
   }, [customerName, subdomain]);
 
   const conversation = useConversation({
-    micMuted: isMuted || paused,
+    micMuted: isMuted || paused || manualMode,
     onConnect: () => {
-      console.log("[ElevenLabs][Session] Connected", { store_slug: subdomain, salesman_name: displaySalesmanName });
+      console.log("[ElevenLabs][Session] Connected", {
+        store_slug: subdomain,
+        salesman_name: displaySalesmanName,
+        salesman_gender: persona.gender,
+      });
       setConnecting(false);
       setErrorText("");
-      // Remind agent to open with short greeting + ask customer name first (no unprompted product dump)
+      core.emit("greeting", { salesman_name: persona.name, salesman_gender: persona.gender });
+      // Remind agent to open with short greeting + ask customer name first & follow gender persona
       try {
         if (!resolvedCustomerName) {
           conversation.sendContextualUpdate(
-            `You are ${displaySalesmanName} at ${storeName}. Start by warmly greeting the customer in Urdu and asking their name first before recommending or opening any product.`
+            `You are ${displaySalesmanName} (${persona.gender} persona) at ${storeName}. ${persona.personaPromptNote} Start by warmly greeting the customer in Urdu and asking their name first before recommending or opening any product.`
           );
         }
       } catch {}
@@ -135,6 +168,12 @@ function ElevenLabsSessionInner({
       if (!txt) return;
       const role: "agent" | "user" = e.source === "user" ? "user" : "agent";
       setTranscriptLines((prev) => [...prev.slice(-14), { id: `${Date.now()}-${Math.random()}`, role, text: txt }]);
+      if (role === "user" && !core.state.customerName) {
+        const extracted = extractCustomerName(txt, { expectingName: true });
+        if (extracted.kind === "name") {
+          core.emit("name_captured", { customer_name: extracted.value });
+        }
+      }
     },
   });
 
@@ -186,6 +225,8 @@ function ElevenLabsSessionInner({
         clientTools,
         dynamicVariables: {
           salesman_name: dyn.salesman_name || displaySalesmanName,
+          salesman_gender: dyn.salesman_gender || persona.gender,
+          persona_instruction: dyn.persona_instruction || persona.personaPromptNote,
           store_name: dyn.store_name || storeName,
           store_slug: dyn.store_slug || subdomain,
           ...(resolvedCustomerName ? { customer_name: resolvedCustomerName } : {}),
@@ -198,16 +239,16 @@ function ElevenLabsSessionInner({
   }, [isConnected, connecting, subdomain, resolvedCustomerName, conversation, clientTools, displaySalesmanName, storeName]);
 
   const endCall = useCallback(() => {
-    setPausedSynced(false);
+    core.emit("resume", {});
     setConnecting(false);
     try {
       conversation.endSession();
     } catch {}
-  }, [conversation, setPausedSynced]);
+  }, [conversation, core]);
 
   const characterState = resolveCharacterAnimation({
     agentDisabled: false,
-    manualMode: false,
+    manualMode,
     paused,
     muted: isMuted,
     isSpeaking,
@@ -217,7 +258,9 @@ function ElevenLabsSessionInner({
     micPermissionDenied: micPerm === "denied",
   });
 
-  const statusText = paused
+  const statusText = manualMode
+    ? "Manual"
+    : paused
     ? "Paused"
     : connecting
     ? "Connecting..."
@@ -479,6 +522,24 @@ function ElevenLabsSessionInner({
             </button>
             <button
               type="button"
+              data-testid="elevenlabs-manual-btn"
+              onClick={() => core.emit(manualMode ? "resume" : "manual_mode", { enabled: !manualMode })}
+              title="Toggle manual browsing mode"
+              style={{
+                padding: "0.45rem 0.5rem",
+                borderRadius: "8px",
+                border: "1px solid #d1d5db",
+                background: manualMode ? "#e0f2fe" : "#ffffff",
+                color: manualMode ? "#0369a1" : "#374151",
+                fontSize: "0.7rem",
+                fontWeight: 700,
+                cursor: "pointer",
+              }}
+            >
+              {manualMode ? "Auto" : "Manual"}
+            </button>
+            <button
+              type="button"
               data-testid="elevenlabs-end-btn"
               onClick={endCall}
               style={{
@@ -505,12 +566,14 @@ export default function ElevenLabsRealtimeExperience({
   subdomain,
   storeName,
   salesmanName,
+  salesmanGender = "male",
   primaryColor = "#1a5c38",
   customerName = null,
 }: {
   subdomain: string;
   storeName: string;
   salesmanName: string;
+  salesmanGender?: "male" | "female";
   primaryColor?: string;
   customerName?: string | null;
 }) {
@@ -520,6 +583,7 @@ export default function ElevenLabsRealtimeExperience({
         subdomain={subdomain}
         storeName={storeName}
         salesmanName={salesmanName}
+        salesmanGender={salesmanGender}
         primaryColor={primaryColor}
         customerName={customerName}
       />

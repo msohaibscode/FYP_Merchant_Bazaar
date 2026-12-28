@@ -2,10 +2,8 @@ import hmac
 import json
 import logging
 import re
-from typing import Any, Dict, List, Optional
-from uuid import UUID
-
 import httpx
+from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
 from pydantic import BaseModel, Field
 from sqlalchemy import select
@@ -14,14 +12,10 @@ from sqlalchemy.orm import Session
 from app.config import settings
 from app.database import get_db
 from app.models.store import Store, StoreStatus
-from app.schemas.order import OrderCreate, OrderItemCreate
-from app.services import assistant_tools, knowledge_service, order_service
+from app.services import knowledge_service, salesman_core
 
 logger = logging.getLogger("elevenlabs_tools")
 router = APIRouter()
-
-# Per-(store_slug, session_id) authoritative server cart for ElevenLabs tool calls.
-_ELEVENLABS_SESSION_CARTS: Dict[tuple[str, str], List[Dict[str, Any]]] = {}
 
 
 def _parse_store_secrets() -> Dict[str, str]:
@@ -131,22 +125,6 @@ def _resolve_store(db: Session, store_slug: str) -> Store:
     return store
 
 
-def _to_display_name(raw: Optional[str]) -> str:
-    txt = (raw or "Ahamd").strip()
-    if not txt:
-        return "Ahamd"
-    return " ".join((w[0].upper() + w[1:]) if len(w) > 1 else w.upper() for w in txt.split())
-
-
-def _parse_optional_float(val: Any) -> Optional[float]:
-    if val is None or val == "":
-        return None
-    try:
-        return float(val)
-    except (TypeError, ValueError):
-        return None
-
-
 # ── Exact ElevenLabs Tool Bodies (NO store_slug in body) ──────────────────────
 
 class SearchProductsRequest(BaseModel):
@@ -180,185 +158,57 @@ class SignedUrlRequest(BaseModel):
     customer_name: Optional[str] = Field(None, max_length=120)
 
 
-# ── Tool Business Handlers (tenant-scoped by resolved Store) ──────────────────
+# ── Shared Tool Handlers (delegated directly to SalesmanCore) ──────────────────
 
 def _exec_search_products(store: Store, db: Session, payload: SearchProductsRequest) -> Dict[str, Any]:
-    cat = (payload.category or "").strip() or None
-    q = (payload.query or "").strip() or None
-
-    if not cat and q:
-        inferred_from_q = assistant_tools.infer_category_from_text(q)
-        if inferred_from_q:
-            cat = inferred_from_q
-            q = None
-
-    res = assistant_tools.search_products(
-        store_id=store.id,
-        db=db,
-        category_name=cat,
-        keyword=q,
+    return salesman_core.core_search_products(
+        store,
+        db,
+        category=payload.category,
+        query=payload.query,
         include_out_of_stock=False,
     )
-    items = []
-    for p in res.get("results", []):
-        if int(p.get("stock_quantity", 0) or 0) <= 0:
-            continue
-        inferred = p.get("category_name") or p.get("category") or assistant_tools.infer_category_from_text(p.get("name"))
-        items.append({
-            "id": p["id"],
-            "name": p["name"],
-            "price": float(p["price"]),
-            "stock": int(p["stock_quantity"]),
-            "category": inferred,
-        })
-    return {"store_slug": store.slug, "count": len(items), "products": items}
 
 
 def _exec_get_product(store: Store, db: Session, payload: GetProductRequest) -> Dict[str, Any]:
-    prod = assistant_tools.get_product(store_id=store.id, db=db, product_id=payload.product_id)
-    if not prod:
+    item = salesman_core.core_get_product(store, db, product_id=payload.product_id)
+    if not item:
         raise HTTPException(status_code=404, detail="Product not found in this store.")
-    return {
-        "store_slug": store.slug,
-        "id": prod["id"],
-        "name": prod["name"],
-        "price": float(prod["price"]),
-        "stock": int(prod["stock_quantity"]),
-        "category": prod.get("category_name") or assistant_tools.infer_category_from_text(prod.get("name")),
-        "description": prod.get("description", ""),
-        "variants": prod.get("variants", []),
-    }
+    return item
 
 
 def _exec_get_store_policy(store: Store, db: Session, payload: GetStorePolicyRequest) -> Dict[str, Any]:
-    knowledge = knowledge_service.get_or_create_knowledge(db, store.id)
-    policy_data = assistant_tools.get_store_policy(store_id=store.id, db=db)
-    guarantee = ""
-    if knowledge and getattr(knowledge, "sales_pitch", None):
-        guarantee = knowledge.sales_pitch
-    elif knowledge and getattr(knowledge, "raw_content", None):
-        for line in (knowledge.raw_content or "").splitlines():
-            if any(k in line.lower() for k in ("guarantee", "warranty", "exchange", "replacement")):
-                guarantee = line.strip()
-                break
-    return {
-        "store_slug": store.slug,
-        "store_name": store.name,
-        "topic": (payload.topic or "").strip() or "all",
-        "return_policy": policy_data.get("return_policy") or "Standard satisfaction guarantee.",
-        "guarantee": guarantee or "Verified store policy applies; no unstated guarantee.",
-        "max_discount_percent": int(getattr(knowledge, "max_discount_percent", 0) or 0) if knowledge else 0,
-        "salesman_name": _to_display_name(getattr(knowledge, "salesman_name", None) if knowledge else None),
-        "salesman_gender": (getattr(knowledge, "salesman_gender", "male") or "male").lower() if knowledge else "male",
-    }
+    return salesman_core.core_get_store_policy(store, db, topic=payload.topic)
 
 
 def _exec_book_product(store: Store, db: Session, payload: BookProductRequest, session_key: str) -> Dict[str, Any]:
-    validated = assistant_tools.add_to_cart_validate(
-        store_id=store.id,
-        db=db,
+    res = salesman_core.core_book_product(
+        store,
+        db,
         product_id=payload.product_id,
+        agreed_price=payload.agreed_price,
+        session_key=session_key,
         quantity=1,
     )
-    if not validated:
-        raise HTTPException(
-            status_code=400,
-            detail="Product is out of stock, unavailable, or invalid for this store.",
-        )
-
-    db_price = float(validated["price"])
-    llm_price = _parse_optional_float(payload.agreed_price)
-    price_mismatch = llm_price is not None and abs(llm_price - db_price) > 0.01
-    if price_mismatch:
-        logger.warning(
-            "[ElevenLabs][PriceMismatch] store=%s product=%s llm_agreed=%s db_price=%s",
-            store.slug,
-            validated["product_id"],
-            llm_price,
-            db_price,
-        )
-
-    cart_key = (store.slug, session_key)
-    cart = _ELEVENLABS_SESSION_CARTS.setdefault(cart_key, [])
-    existing = next((it for it in cart if it["product_id"] == validated["product_id"]), None)
-    if existing:
-        existing["quantity"] += 1
-        existing["price"] = db_price
-    else:
-        cart.append(dict(validated))
-
-    cart_count = sum(int(it["quantity"]) for it in cart)
-    db_total = round(sum(float(it["price"]) * int(it["quantity"]) for it in cart), 2)
-    return {
-        "ok": True,
-        "store_slug": store.slug,
-        "cart_item": validated,
-        "cart_count": cart_count,
-        "db_price": db_price,
-        "total": db_total,
-        "price_mismatch": price_mismatch,
-        "currency": "PKR",
-    }
+    if not res.get("ok"):
+        raise HTTPException(status_code=400, detail=res.get("error") or "Booking failed.")
+    return res
 
 
 def _exec_place_order(store: Store, db: Session, payload: PlaceOrderRequest, session_key: str) -> Dict[str, Any]:
-    digits = re.sub(r"\D", "", payload.mobile_number or "")
-    if len(digits) < 10:
-        raise HTTPException(status_code=400, detail="Valid customer mobile number is required (at least 10 digits).")
-    if len((payload.customer_name or "").strip()) < 2:
-        raise HTTPException(status_code=400, detail="Customer full name is required.")
-    if len((payload.address or "").strip()) < 5:
-        raise HTTPException(status_code=400, detail="Complete delivery address is required.")
-
-    fresh_item = assistant_tools.add_to_cart_validate(
-        store_id=store.id,
-        db=db,
-        product_id=str(payload.product_id),
-        quantity=1,
+    res = salesman_core.core_place_order(
+        store,
+        db,
+        product_id=payload.product_id,
+        customer_name=payload.customer_name,
+        mobile_number=payload.mobile_number,
+        address=payload.address,
+        total=payload.total,
+        session_key=session_key,
     )
-    if not fresh_item:
-        raise HTTPException(
-            status_code=400,
-            detail="Selected product is out of stock, unavailable, or does not belong to this store.",
-        )
-
-    db_total = round(float(fresh_item["price"]) * int(fresh_item["quantity"]), 2)
-    llm_total = _parse_optional_float(payload.total)
-    total_mismatch = llm_total is not None and abs(llm_total - db_total) > 0.01
-    if total_mismatch:
-        logger.warning(
-            "[ElevenLabs][TotalMismatch] store=%s product=%s llm_total=%s db_total=%s",
-            store.slug,
-            fresh_item["product_id"],
-            llm_total,
-            db_total,
-        )
-
-    order_payload = OrderCreate(
-        customer_name=payload.customer_name.strip(),
-        customer_email="guest@merchantbazaar.com",
-        customer_phone=digits,
-        delivery_address=payload.address.strip(),
-        items=[
-            OrderItemCreate(
-                product_id=UUID(str(fresh_item["product_id"])),
-                variant_id=UUID(str(fresh_item["variant_id"])) if fresh_item.get("variant_id") else None,
-                quantity=int(fresh_item["quantity"]),
-            )
-        ],
-    )
-    created = order_service.create_public_order(db, store.slug, order_payload)
-    _ELEVENLABS_SESSION_CARTS.pop((store.slug, session_key), None)
-    final_db_total = float(getattr(created, "total_amount", db_total))
-    return {
-        "ok": True,
-        "store_slug": store.slug,
-        "order_id": str(created.id),
-        "total": final_db_total,
-        "total_mismatch": total_mismatch,
-        "currency": "PKR",
-        "payment_method": "COD",
-    }
+    if not res.get("ok"):
+        raise HTTPException(status_code=400, detail=res.get("error") or "Order placement failed.")
+    return res
 
 
 # ── Tool Routes: per-secret root (/elevenlabs/<tool>) & store-path (/elevenlabs/{store_slug}/<tool>) ──
@@ -478,18 +328,17 @@ async def elevenlabs_signed_url(
     if not signed_url:
         raise HTTPException(status_code=502, detail="ElevenLabs response omitted signed_url.")
 
-    dyn_vars: Dict[str, str] = {
-        "salesman_name": _to_display_name(getattr(knowledge, "salesman_name", None) if knowledge else None),
-        "store_name": store.name,
-        "store_slug": store.slug,
-    }
-    if payload.customer_name and payload.customer_name.strip():
-        dyn_vars["customer_name"] = payload.customer_name.strip()
-
+    session_cfg = salesman_core.core_build_elevenlabs_session_config(
+        store,
+        knowledge,
+        customer_name=payload.customer_name,
+    )
     return {
         "signed_url": signed_url,
-        "voice_mode": "elevenlabs",
-        "dynamic_variables": dyn_vars,
+        "voice_mode": session_cfg["voice_mode"],
+        "persona": session_cfg["persona"],
+        "dynamic_variables": session_cfg["dynamic_variables"],
+        "core_event": session_cfg["core_event"],
     }
 
 
@@ -498,16 +347,17 @@ def elevenlabs_store_config(
     store_slug: str,
     db: Session = Depends(get_db),
 ):
-    """Returns per-store voice mode ('pipeline' or 'elevenlabs') and salesman display metadata."""
+    """Returns per-store voice mode ('pipeline' or 'elevenlabs') and unified SalesmanPersona metadata."""
     store = _resolve_store(db, store_slug)
     knowledge = knowledge_service.get_or_create_knowledge(db, store.id)
-    voice_mode = (getattr(knowledge, "voice_mode", None) or "pipeline").strip().lower()
-    if voice_mode not in ("pipeline", "elevenlabs"):
-        voice_mode = "pipeline"
+    voice_mode = salesman_core.normalize_voice_mode(getattr(knowledge, "voice_mode", None) if knowledge else None)
+    persona = salesman_core.resolve_salesman_persona(knowledge)
     return {
         "store_slug": store.slug,
         "store_name": store.name,
-        "salesman_name": _to_display_name(getattr(knowledge, "salesman_name", None) if knowledge else None),
-        "salesman_gender": (getattr(knowledge, "salesman_gender", "male") or "male").lower() if knowledge else "male",
+        "salesman_name": persona.name,
+        "salesman_gender": persona.gender,
+        "urdu_voice": persona.urdu_voice,
+        "english_voice": persona.english_voice,
         "voice_mode": voice_mode,
     }
