@@ -51,6 +51,7 @@ class UserSummary(BaseModel):
     name: str
     email: str
     is_active: bool
+    is_pending: bool = False
     store: Optional[StoreSummary] = None
 
     class Config:

@@ -131,6 +131,7 @@ def register_seller(
         name=new_user.name,
         email=new_user.email,
         is_active=new_user.is_active,
+        is_pending=True,
         store=store_summary,
     )
 
@@ -216,6 +217,7 @@ def login_user(
         name=user.name,
         email=user.email,
         is_active=user.is_active,
+        is_pending=(not user.is_active) and abs((user.updated_at - user.created_at).total_seconds()) < 2,
         store=store_summary,
     )
 
@@ -325,5 +327,6 @@ def get_current_profile(
         name=user.name,
         email=user.email,
         is_active=user.is_active,
+        is_pending=(not user.is_active) and abs((user.updated_at - user.created_at).total_seconds()) < 2,
         store=store_summary,
     )

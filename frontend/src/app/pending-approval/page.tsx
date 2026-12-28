@@ -11,6 +11,7 @@ interface ProfileInfo {
   name: string;
   email: string;
   is_active: boolean;
+  is_pending?: boolean;
   store?: {
     name: string;
     slug: string;
@@ -37,7 +38,12 @@ export default function PendingApprovalPage() {
         return;
       }
       if (manual) {
-        setStatusMessage("Still awaiting Super Admin approval. You will receive an email once activated.");
+        const suspended = res.data?.is_pending === false;
+        setStatusMessage(
+          suspended
+            ? "Your account is still suspended. Once the Super Admin reactivates it, your dashboard will open automatically."
+            : "Still awaiting Super Admin approval. You will receive an email once activated."
+        );
       }
     } catch {
       if (manual) {
@@ -125,120 +131,161 @@ export default function PendingApprovalPage() {
         justifyContent: "center",
         padding: "2rem 1.25rem",
       }}>
-        <div style={{
-          width: "100%",
-          maxWidth: "520px",
-          backgroundColor: "#FFFFFF",
-          border: "1px solid #E5E7EB",
-          borderRadius: "16px",
-          padding: "2rem",
-        }}>
-          <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", marginBottom: "1rem" }}>
-            <span style={{ width: "8px", height: "8px", borderRadius: "50%", backgroundColor: "#F5B700" }} />
-            <span style={{ fontSize: "0.8125rem", fontWeight: 600, color: "#4B5563" }}>
-              Pending admin approval
-            </span>
-          </div>
-
-          <h1 style={{ fontSize: "1.5rem", fontWeight: 700, color: "#111827", margin: "0 0 0.5rem 0", letterSpacing: "-0.02em" }}>
-            Your store account is under review
-          </h1>
-
-          <p style={{ fontSize: "0.9rem", lineHeight: 1.6, color: "#4B5563", margin: "0 0 1.5rem 0" }}>
-            Your registration is complete. Once the Super Admin activates your account, we will send an email confirmation and unlock your Seller Dashboard.
-          </p>
-
-          {/* 3-Step Progress */}
-          <div style={{
-            display: "flex",
-            flexDirection: "column",
-            gap: "0.65rem",
-            padding: "1rem",
-            borderRadius: "12px",
-            backgroundColor: "#F8FAFC",
-            border: "1px solid #E5E7EB",
-            marginBottom: "1.25rem",
-            fontSize: "0.84rem",
-          }}>
-            <div style={{ display: "flex", alignItems: "center", gap: "0.6rem", color: "#111827", fontWeight: 600 }}>
-              <span style={{ width: "18px", height: "18px", borderRadius: "50%", backgroundColor: "#ecfdf5", color: "#065f46", display: "inline-flex", alignItems: "center", justifyContent: "center", fontSize: "0.7rem" }}>
-                &#10003;
-              </span>
-              <span>Storefront details submitted</span>
-            </div>
-            <div style={{ display: "flex", alignItems: "center", gap: "0.6rem", color: "#111827", fontWeight: 600 }}>
-              <span style={{ width: "18px", height: "18px", borderRadius: "50%", backgroundColor: "#FEF3C7", color: "#92400E", display: "inline-flex", alignItems: "center", justifyContent: "center", fontSize: "0.7rem" }}>
-                2
-              </span>
-              <span>Super Admin verification in progress</span>
-            </div>
-            <div style={{ display: "flex", alignItems: "center", gap: "0.6rem", color: "#6B7280" }}>
-              <span style={{ width: "18px", height: "18px", borderRadius: "50%", backgroundColor: "#F3F4F6", color: "#6B7280", display: "inline-flex", alignItems: "center", justifyContent: "center", fontSize: "0.7rem" }}>
-                3
-              </span>
-              <span>Seller Dashboard access unlocked via email</span>
-            </div>
-          </div>
-
-          {profile && (
+        {(() => {
+          const isSuspended = Boolean(profile && !profile.is_active && profile.is_pending === false);
+          return (
             <div style={{
-              display: "grid",
-              gridTemplateColumns: "1fr 1fr",
-              gap: "0.75rem",
-              padding: "0.85rem 1rem",
-              borderRadius: "10px",
-              border: "1px solid #E5E7EB",
-              marginBottom: "1.25rem",
-              fontSize: "0.825rem",
-            }}>
-              <div>
-                <div style={{ color: "#6B7280", marginBottom: "0.15rem" }}>Account</div>
-                <div style={{ fontWeight: 600, color: "#111827", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                  {profile.email}
-                </div>
-              </div>
-              <div>
-                <div style={{ color: "#6B7280", marginBottom: "0.15rem" }}>Storefront</div>
-                <div style={{ fontWeight: 600, color: "#111827", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                  {profile.store?.name || "Pending"}
-                </div>
-              </div>
-            </div>
-          )}
-
-          {statusMessage && (
-            <div style={{
-              padding: "0.65rem 0.9rem",
-              borderRadius: "8px",
-              backgroundColor: "#F8FAFC",
-              border: "1px solid #E5E7EB",
-              color: "#374151",
-              fontSize: "0.825rem",
-              marginBottom: "1rem",
-            }}>
-              {statusMessage}
-            </div>
-          )}
-
-          <button
-            type="button"
-            onClick={() => checkApprovalStatus(true)}
-            disabled={checking}
-            style={{
               width: "100%",
-              height: "44px",
-              borderRadius: "10px",
-              backgroundColor: "#F5B700",
-              border: "1px solid #E0A400",
-              color: "#111827",
-              fontWeight: 600,
-              fontSize: "0.9rem",
-              cursor: "pointer",
-            }}
-          >
-            {checking ? "Checking status..." : "Check approval status"}
-          </button>
-        </div>
+              maxWidth: "520px",
+              backgroundColor: "#FFFFFF",
+              border: isSuspended ? "1px solid #FECACA" : "1px solid #E5E7EB",
+              borderRadius: "16px",
+              padding: "2rem",
+            }}>
+              <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", marginBottom: "1rem" }}>
+                <span style={{
+                  width: "8px",
+                  height: "8px",
+                  borderRadius: "50%",
+                  backgroundColor: isSuspended ? "#DC2626" : "#F5B700",
+                }} />
+                <span style={{
+                  fontSize: "0.8125rem",
+                  fontWeight: 600,
+                  color: isSuspended ? "#B91C1C" : "#4B5563",
+                }}>
+                  {isSuspended ? "Account suspended" : "Pending admin approval"}
+                </span>
+              </div>
+
+              <h1 style={{ fontSize: "1.5rem", fontWeight: 700, color: "#111827", margin: "0 0 0.5rem 0", letterSpacing: "-0.02em" }}>
+                {isSuspended ? "Your merchant account is suspended" : "Your store account is under review"}
+              </h1>
+
+              <p style={{ fontSize: "0.9rem", lineHeight: 1.6, color: "#4B5563", margin: "0 0 1.5rem 0" }}>
+                {isSuspended
+                  ? "Your account has been suspended by the Super Admin. Please wait until the Super Admin reactivates your account, and your Seller Dashboard will open automatically."
+                  : "Your registration is complete. Once the Super Admin activates your account, we will send an email confirmation and unlock your Seller Dashboard."}
+              </p>
+
+              {isSuspended ? (
+                <div style={{
+                  padding: "1rem",
+                  borderRadius: "12px",
+                  backgroundColor: "#FEF2F2",
+                  border: "1px solid #FECACA",
+                  marginBottom: "1.25rem",
+                  fontSize: "0.85rem",
+                  color: "#991B1B",
+                  lineHeight: 1.55,
+                }}>
+                  Your storefront and seller console are temporarily paused until your account is reactivated by the Super Admin.
+                </div>
+              ) : (
+                <div style={{
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: "0.65rem",
+                  padding: "1rem",
+                  borderRadius: "12px",
+                  backgroundColor: "#F8FAFC",
+                  border: "1px solid #E5E7EB",
+                  marginBottom: "1.25rem",
+                  fontSize: "0.84rem",
+                }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: "0.6rem", color: "#111827", fontWeight: 600 }}>
+                    <span style={{ width: "18px", height: "18px", borderRadius: "50%", backgroundColor: "#ecfdf5", color: "#065f46", display: "inline-flex", alignItems: "center", justifyContent: "center", fontSize: "0.7rem" }}>
+                      &#10003;
+                    </span>
+                    <span>Storefront details submitted</span>
+                  </div>
+                  <div style={{ display: "flex", alignItems: "center", gap: "0.6rem", color: "#111827", fontWeight: 600 }}>
+                    <span style={{ width: "18px", height: "18px", borderRadius: "50%", backgroundColor: "#FEF3C7", color: "#92400E", display: "inline-flex", alignItems: "center", justifyContent: "center", fontSize: "0.7rem" }}>
+                      2
+                    </span>
+                    <span>Super Admin verification in progress</span>
+                  </div>
+                  <div style={{ display: "flex", alignItems: "center", gap: "0.6rem", color: "#6B7280" }}>
+                    <span style={{ width: "18px", height: "18px", borderRadius: "50%", backgroundColor: "#F3F4F6", color: "#6B7280", display: "inline-flex", alignItems: "center", justifyContent: "center", fontSize: "0.7rem" }}>
+                      3
+                    </span>
+                    <span>Seller Dashboard access unlocked via email</span>
+                  </div>
+                </div>
+              )}
+
+              {profile && (
+                <div style={{
+                  display: "grid",
+                  gridTemplateColumns: "1fr 1fr",
+                  gap: "0.75rem",
+                  padding: "0.85rem 1rem",
+                  borderRadius: "10px",
+                  border: "1px solid #E5E7EB",
+                  marginBottom: "1.25rem",
+                  fontSize: "0.825rem",
+                }}>
+                  <div>
+                    <div style={{ color: "#6B7280", marginBottom: "0.15rem" }}>Account</div>
+                    <div style={{ fontWeight: 600, color: "#111827", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                      {profile.email}
+                    </div>
+                  </div>
+                  <div>
+                    <div style={{ color: "#6B7280", marginBottom: "0.15rem" }}>Storefront</div>
+                    <div style={{ fontWeight: 600, color: "#111827", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                      {profile.store?.name || "Pending"}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {statusMessage && (
+                <div style={{
+                  padding: "0.65rem 0.9rem",
+                  borderRadius: "8px",
+                  backgroundColor: isSuspended ? "#FEF2F2" : "#F8FAFC",
+                  border: isSuspended ? "1px solid #FECACA" : "1px solid #E5E7EB",
+                  color: isSuspended ? "#991B1B" : "#374151",
+                  fontSize: "0.825rem",
+                  marginBottom: "1rem",
+                }}>
+                  {statusMessage}
+                </div>
+              )}
+
+              <button
+                type="button"
+                onClick={() => checkApprovalStatus(true)}
+                disabled={checking}
+                style={{
+                  width: "100%",
+                  height: "44px",
+                  borderRadius: "10px",
+                  backgroundColor: "#F5B700",
+                  border: "1px solid #E0A400",
+                  color: "#111827",
+                  fontWeight: 600,
+                  fontSize: "0.9rem",
+                  cursor: "pointer",
+                  display: "inline-flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  gap: "0.5rem",
+                }}
+              >
+                {checking && <span className="mb-btn-spinner" aria-hidden="true" />}
+                <span>
+                  {checking
+                    ? "Checking status..."
+                    : isSuspended
+                      ? "Check account status"
+                      : "Check approval status"}
+                </span>
+              </button>
+            </div>
+          );
+        })()}
       </main>
     </div>
   );
