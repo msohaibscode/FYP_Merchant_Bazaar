@@ -379,7 +379,7 @@ function StorefrontContent({ slug }: { slug: string }) {
           break;
         }
 
-        // Booking / order collection may include a freshly validated cart_item -> add immediately to CartContext!
+        // Booking / order collection: add validated cart_item, open Cart briefly, then route to Checkout form
         case "collect_order_info": {
           const item = action.cart_item;
           if (item?.product_id && item?.price != null) {
@@ -395,6 +395,10 @@ function StorefrontContent({ slug }: { slug: string }) {
               available_variants: item.available_variants,
             });
             setIsCartOpen(true);
+            window.setTimeout(() => {
+              setIsCartOpen(false);
+              router.push(`/storefront/${slug}/checkout`);
+            }, 750);
           }
           break;
         }

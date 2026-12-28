@@ -107,7 +107,7 @@ export default function WelcomeOverlay({
       style={{
         position: "fixed",
         inset: 0,
-        zIndex: 10000,
+        zIndex: 10050,
         backgroundColor: "#000",
         display: "flex",
         flexDirection: "column",

@@ -144,6 +144,7 @@ const NON_NAME_WORDS = new Set([
   "watch", "watches", "bag", "bags", "dupatta", "wallet", "headphones", "shoes", "bottle", "sunglasses",
   "manual", "karni", "karna", "karne", "khud", "dekh", "dekhta", "dekho", "loonga", "lunga", "loongi",
   "hai", "hain", "hoon", "hu", "ho", "naam", "nam", "sahab", "saab", "bhai",
+  "ahamd", "asad", "ayesha", "uzma", "salman", "sohaibstore",
   "السلام", "علیکم", "سلام", "جی", "ہاں", "نہیں", "ہیلو", "شکریہ", "مدد",
   "شرٹ", "سوٹ", "قیمت", "اسٹور", "شاپنگ", "ہے", "ہیں", "ہوں", "میرا", "نام", "میں",
   "صرف", "دکھاؤ", "دکھائیں", "بتاؤ", "بتائیں", "چاہیے", "لینا", "بک", "آرڈر", "کارٹ",

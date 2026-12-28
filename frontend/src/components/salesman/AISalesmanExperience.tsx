@@ -4,7 +4,6 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import api from "@/lib/api";
 import { useVoiceSalesman } from "@/hooks/useVoiceSalesman";
 import { useReducedMotion } from "@/hooks/useReducedMotion";
-import AnimatedSalesmanCharacter from "./AnimatedSalesmanCharacter";
 import WelcomeOverlay from "./WelcomeOverlay";
 import AssistantPanel from "./AssistantPanel";
 import ElevenLabsRealtimeExperience from "./ElevenLabsRealtimeExperience";
@@ -49,7 +48,11 @@ import {
  */
 type Stage = "WELCOME" | "SHOPPING";
 
-/** Shared returning-visitor & session-stage resolver used identically by BOTH adapters. */
+/** Shared session-stage resolver used identically by BOTH adapters.
+ *  Welcome ALWAYS holds on fresh tabs/sessions until the customer gives their name
+ *  or clicks Start Shopping / Manual Shopping. Only active-tab session flags
+ *  keep SHOPPING across in-tab navigation (Store <-> Checkout) or same-tab refresh.
+ */
 export function resolveInitialStage(subdomain: string): { stage: "WELCOME" | "SHOPPING"; reason: string; customerName: string | null } {
   if (typeof window === "undefined" || !subdomain) {
     return { stage: "WELCOME", reason: "ssr_or_missing_slug", customerName: null };
@@ -59,24 +62,20 @@ export function resolveInitialStage(subdomain: string): { stage: "WELCOME" | "SH
       return { stage: "WELCOME", reason: "query_reset", customerName: null };
     }
     const rawSaved = localStorage.getItem(customerNameKey(subdomain));
-    if (isValidSavedCustomerName(rawSaved)) {
-      const cleanName = rawSaved!.trim();
-      sessionStorage.setItem(welcomeKey(subdomain), "1");
-      return { stage: "SHOPPING", reason: `returning_customer:${cleanName}`, customerName: cleanName };
-    }
-    if (rawSaved !== null) {
-      // Purge invalid/stale placeholder names (e.g. "guest", "Aoa") so fresh visitors ALWAYS see black welcome character
+    const validName = isValidSavedCustomerName(rawSaved) ? rawSaved!.trim() : null;
+    if (rawSaved !== null && !validName) {
+      // Purge invalid/stale placeholder names (e.g. "guest", "Aoa", salesman name)
       localStorage.removeItem(customerNameKey(subdomain));
       sessionStorage.removeItem(welcomeKey(subdomain));
     }
     if (sessionStorage.getItem(welcomeKey(subdomain)) === "1") {
-      return { stage: "SHOPPING", reason: "session_welcome_done", customerName: null };
+      return { stage: "SHOPPING", reason: validName ? `session_customer:${validName}` : "session_welcome_done", customerName: validName };
     }
     if (sessionStorage.getItem(manualModeKey(subdomain)) === "1") {
-      return { stage: "SHOPPING", reason: "session_manual_mode", customerName: null };
+      return { stage: "SHOPPING", reason: "session_manual_mode", customerName: validName };
     }
     if (sessionStorage.getItem(agentDisabledKey(subdomain)) === "1") {
-      return { stage: "SHOPPING", reason: "session_agent_disabled", customerName: null };
+      return { stage: "SHOPPING", reason: "session_agent_disabled", customerName: validName };
     }
   } catch {}
   return { stage: "WELCOME", reason: "fresh_visitor", customerName: null };
@@ -139,40 +138,36 @@ export default function AISalesmanExperience({
       return null;
     }
     return (
-      <div
-        role="dialog"
-        aria-label="Loading AI Salesman welcome"
-        data-testid="welcome-loading-gate"
-        style={{
-          position: "fixed",
-          inset: 0,
-          zIndex: 10000,
-          backgroundColor: "#000",
-          display: "flex",
-          flexDirection: "column",
-          alignItems: "center",
-          justifyContent: "center",
-          padding: "1.5rem",
-          fontFamily: "var(--font-geist-sans), sans-serif",
+      <WelcomeOverlay
+        storeName={storeName}
+        salesmanName={salesmanName}
+        replyText={`Assalam-o-Alaikum! Main ${salesmanName} hoon, ${storeName} ka salesman. Aap ka naam kya hai?`}
+        partialTranscript=""
+        micError=""
+        characterState="greeting"
+        primaryColor={primaryColor}
+        reducedMotion={false}
+        isListening={false}
+        isSpeaking={false}
+        isTranscribing={true}
+        autoplayBlocked={false}
+        detectedName={null}
+        voiceConnecting={true}
+        onNameSubmitted={() => {}}
+        onStartShopping={() => {
+          try { sessionStorage.setItem(welcomeKey(subdomain), "1"); } catch {}
+          setInitialDecision((prev) => ({ ...prev, stage: "SHOPPING", reason: "user_start_click" }));
         }}
-      >
-        <AnimatedSalesmanCharacter
-          state="greeting"
-          size={190}
-          primaryColor={primaryColor}
-          reducedMotion={false}
-        />
-        <div
-          style={{
-            marginTop: "1rem",
-            color: "#e2e8f0",
-            fontSize: "0.92rem",
-            fontWeight: 600,
-          }}
-        >
-          Assalam-o-Alaikum! Preparing assistant...
-        </div>
-      </div>
+        onManualShopping={() => {
+          try {
+            sessionStorage.setItem(welcomeKey(subdomain), "1");
+            sessionStorage.setItem(manualModeKey(subdomain), "1");
+          } catch {}
+          setInitialDecision((prev) => ({ ...prev, stage: "SHOPPING", reason: "user_manual_click" }));
+        }}
+        onEnableVoice={() => {}}
+        voiceEnabled={false}
+      />
     );
   }
 
@@ -189,7 +184,7 @@ export default function AISalesmanExperience({
           position: "fixed",
           bottom: "20px",
           right: "20px",
-          zIndex: 9998,
+          zIndex: 10020,
           background: "#fef2f2",
           color: "#991b1b",
           border: "1px solid #fecaca",
@@ -267,7 +262,14 @@ function PipelineSalesmanExperience({
   const [manualMode, setManualMode] = useState(false);
   const [paused, setPaused] = useState(false);
   const [voiceEnabled, setVoiceEnabled] = useState(false);
-  const [interactionMode, setInteractionMode] = useState<"voice" | "text">("voice");
+  const [interactionMode, setInteractionMode] = useState<"voice" | "text">(() => {
+    if (typeof window === "undefined" || !subdomain) return "voice";
+    try {
+      return sessionStorage.getItem(`mb_interaction_mode_${subdomain}`) === "text" ? "text" : "voice";
+    } catch {
+      return "voice";
+    }
+  });
   const [selectedVoiceId, setSelectedVoiceId] = useState<string | null>(null);
   const [pendingRedirectName, setPendingRedirectName] = useState<string | null>(null);
   const redirectTriggeredRef = useRef(false);
@@ -321,6 +323,9 @@ function PipelineSalesmanExperience({
     (nextMode: "voice" | "text") => {
       if (nextMode === interactionMode) return;
       setInteractionMode(nextMode);
+      try {
+        sessionStorage.setItem(`mb_interaction_mode_${subdomain}`, nextMode);
+      } catch {}
       if (nextMode === "text") {
         if (voice.isListening) voice.toggleMic();
         voice.stopSpeaking();
@@ -328,7 +333,7 @@ function PipelineSalesmanExperience({
         voice.startMic({ userInitiated: true });
       }
     },
-    [interactionMode, voice],
+    [interactionMode, voice, subdomain],
   );
 
   // Restore persisted per-store experience flags (session storage only).
@@ -438,7 +443,7 @@ function PipelineSalesmanExperience({
   );
 
   useEffect(() => {
-    if (stage !== "WELCOME") return;
+    if (stage !== "WELCOME" || voice.isSpeaking) return;
     const spoken = (voice.finalTranscript || voice.currentText || "").trim();
     if (!spoken) return;
     const extracted = extractCustomerName(spoken, { expectingName: true });
@@ -449,7 +454,7 @@ function PipelineSalesmanExperience({
       try { localStorage.setItem(customerNameKey(subdomain), extracted.value); } catch {}
       setPendingRedirectName((prev) => prev || extracted.value);
     }
-  }, [stage, voice.finalTranscript, voice.currentText, subdomain]);
+  }, [stage, voice.finalTranscript, voice.currentText, voice.isSpeaking, subdomain]);
 
   useEffect(() => {
     if (stage !== "WELCOME" || !pendingRedirectName || redirectTriggeredRef.current) return;
@@ -615,7 +620,7 @@ function PipelineSalesmanExperience({
           position: "fixed",
           bottom: "20px",
           right: "20px",
-          zIndex: 9999,
+          zIndex: 10020,
           background: primaryColor,
           color: "#fff",
           border: "none",
@@ -638,6 +643,7 @@ function PipelineSalesmanExperience({
 
   return (
     <AssistantPanel
+      storeSlug={subdomain}
       storeName={storeName}
       salesmanName={formatSalesmanName(voice.salesmanName, "AI Salesman")}
       primaryColor={primaryColor}

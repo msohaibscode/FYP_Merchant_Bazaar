@@ -435,7 +435,7 @@ function ElevenLabsSessionInner({
           right: isNarrow ? "16px" : "20px",
           height: isNarrow ? "50px" : "44px",
           padding: "0 0.95rem",
-          zIndex: 9998,
+          zIndex: 10020,
           background: primaryColor,
           color: "#ffffff",
           border: "none",
@@ -470,7 +470,7 @@ function ElevenLabsSessionInner({
           height: isNarrow ? "52px" : "44px",
           width: isNarrow ? "52px" : "auto",
           padding: isNarrow ? 0 : "0 0.95rem",
-          zIndex: 9998,
+          zIndex: 10020,
           background: primaryColor,
           color: "#ffffff",
           border: "none",
@@ -508,7 +508,7 @@ function ElevenLabsSessionInner({
         overflowY: "auto",
         borderRadius: "16px 16px 0 0",
         padding: "0.65rem 0.85rem",
-        zIndex: 9998,
+        zIndex: 10020,
       }
     : {
         position: "fixed",
@@ -517,7 +517,7 @@ function ElevenLabsSessionInner({
         width: "290px",
         borderRadius: "16px",
         padding: "0.85rem",
-        zIndex: 9998,
+        zIndex: 10020,
       };
 
   return (

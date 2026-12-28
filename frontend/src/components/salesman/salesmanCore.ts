@@ -102,6 +102,7 @@ const INVALID_SAVED_NAMES = new Set([
   "manual", "shopping", "skip", "ok", "okay", "yes", "no",
   "hi", "hello", "hey", "salam", "aoa", "assalam", "assalamualaikum", "assalamoalaikum",
   "alaikum", "wa", "walaikum", "walekumsalam", "walaikumsalam", "ji", "haan", "han", "hanji", "jee",
+  "ahamd", "asad", "ayesha", "uzma", "salman", "sohaibstore",
 ]);
 
 /**
@@ -516,7 +517,48 @@ export function buildCoreClientTools(core: SalesmanCoreInstance) {
       if (core.isMovementBlocked()) return blockedResponse("open_checkout");
       core.emit("checkout", { action: "open_cart" });
       core.dispatchScreenAction({ action: "open_cart" });
+      setTimeout(() => {
+        core.dispatchScreenAction({ action: "go_to_checkout" });
+      }, 650);
       return JSON.stringify({ ok: true, action: "open_cart" });
+    },
+
+    collect_order_info: ({
+      customer_name,
+      mobile_number,
+      address,
+      email,
+      next_field,
+    }: {
+      customer_name?: string;
+      mobile_number?: string;
+      address?: string;
+      email?: string;
+      next_field?: string;
+    }) => {
+      console.log("[ElevenLabs][ClientTool] collect_order_info", {
+        customer_name,
+        has_mobile: Boolean(mobile_number),
+        has_address: Boolean(address),
+        next_field,
+      });
+      if (core.isMovementBlocked()) return blockedResponse("collect_order_info");
+      const summary: Record<string, unknown> = {
+        ...(customer_name ? { customer_name: String(customer_name).trim() } : {}),
+        ...(mobile_number ? { customer_phone_raw: String(mobile_number).trim() } : {}),
+        ...(address ? { delivery_address: String(address).trim() } : {}),
+        customer_email: (email && String(email).trim()) || "guest@merchantbazaar.com",
+      };
+      const field = next_field || (!customer_name ? "name" : !mobile_number ? "phone" : !address ? "address" : "review");
+      if (field === "review") {
+        core.emit("order_review", { order_summary: summary });
+      }
+      core.dispatchScreenAction({
+        action: field === "review" ? "confirm_order" : "collect_order_info",
+        order_field: field,
+        order_summary: summary,
+      });
+      return JSON.stringify({ ok: true, order_field: field, order_summary: summary });
     },
 
     order_review: ({ order_summary }: { order_summary?: Record<string, unknown> }) => {

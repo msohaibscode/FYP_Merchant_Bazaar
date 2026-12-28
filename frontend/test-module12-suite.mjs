@@ -120,7 +120,7 @@ chk(6, "CS/FN: Voice hook ships CART snapshot bridge + action dispatch + post-or
   hookSrc.includes("CART:") && hookSrc.includes("salesman:action")
   && hookSrc.includes("mb_cart") && hookSrc.includes("order_placed"));
 chk(7, "RG: Checkout keeps the Module 9 voice pre-fill bridge and assistant availability",
-  checkout.includes("salesman:action") && checkout.includes("SalesmanWidget")
+  checkout.includes("salesman:action") && checkout.includes("AISalesmanExperience")
   && checkout.includes("customer_phone_raw"));
 chk(8, "UI-003: Assistant panel collapses to a launcher and adapts to narrow viewports",
   panel.includes("(max-width: 900px)") && panel.includes("AI Salesman")

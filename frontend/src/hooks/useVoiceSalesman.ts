@@ -170,10 +170,22 @@ export function useVoiceSalesman(subdomain: string, options?: UseVoiceSalesmanOp
   const stickySessionIdRef = useRef<string | null>(null);
   const getStickySessionId = useCallback((): string => {
     if (!stickySessionIdRef.current) {
-      stickySessionIdRef.current = assistantWebSocket.getSessionId() || fallbackSessionIdRef.current;
+      let persisted: string | null = null;
+      if (typeof window !== "undefined" && subdomain) {
+        try {
+          persisted = sessionStorage.getItem(`mb_salesman_session_${subdomain}`);
+        } catch {}
+      }
+      stickySessionIdRef.current =
+        persisted || assistantWebSocket.getSessionId() || fallbackSessionIdRef.current;
+      if (typeof window !== "undefined" && subdomain && stickySessionIdRef.current) {
+        try {
+          sessionStorage.setItem(`mb_salesman_session_${subdomain}`, stickySessionIdRef.current);
+        } catch {}
+      }
     }
     return stickySessionIdRef.current;
-  }, []);
+  }, [subdomain]);
   const speechDebounceRef = useRef<any>(null);
   const lastPartialTranscriptRef = useRef<string>("");
   const isWaitingRef = useRef<boolean>(false);
@@ -650,6 +662,7 @@ export function useVoiceSalesman(subdomain: string, options?: UseVoiceSalesmanOp
             history: requestHistory,
             session_id: activeSid,
             language: langRef.current,
+            text_only: textOnlyModeRef.current,
             cart_items: cartSnapshot,
             preferred_voice: preferredVoicesRef.current
               ? langRef.current === "ur-PK"
@@ -797,6 +810,17 @@ export function useVoiceSalesman(subdomain: string, options?: UseVoiceSalesmanOp
             pendingScrollTargetRef.current = null;
           }
 
+          if (toolCall.action === "collect_order_info" || toolCall.action === "confirm_order") {
+            try {
+              sessionStorage.setItem(
+                `mb_order_draft_${subdomain}`,
+                JSON.stringify({
+                  order_field: toolCall.order_field || (toolCall.action === "confirm_order" ? "review" : "name"),
+                  order_summary: toolCall.order_summary || null,
+                })
+              );
+            } catch {}
+          }
           try {
             window.dispatchEvent(
               new CustomEvent("salesman:action", {
@@ -807,6 +831,7 @@ export function useVoiceSalesman(subdomain: string, options?: UseVoiceSalesmanOp
           if (toolCall.action === "order_placed" && toolCall.order_id) {
             try {
               localStorage.removeItem(`${CART_KEY_PREFIX}_${subdomain}`);
+              sessionStorage.removeItem(`mb_order_draft_${subdomain}`);
             } catch {}
           }
           // Typed commands (or muted / audio-less turns) scroll immediately instead of waiting 2.2s for audio start
@@ -903,6 +928,10 @@ export function useVoiceSalesman(subdomain: string, options?: UseVoiceSalesmanOp
 
     // 0. Welcome-stage single-shot name capture (never fall through to /chat small talk on welcome!)
     if (isWelcomeStageRef.current && !welcomeDismissedRef.current) {
+      if (isSpeakingRef.current) {
+        setPartialTranscript("");
+        return;
+      }
       if (isFinal) {
         const lowerW = transcript.toLowerCase();
         const activeNameLower = (salesmanNameRef.current || "").toLowerCase();
@@ -1345,11 +1374,7 @@ export function useVoiceSalesman(subdomain: string, options?: UseVoiceSalesmanOp
       return;
     }
 
-    // Single greeting source on first WELCOME load (no double quick-timer race, and refresh during welcome never repeats speech)
-    if (autoListenRef.current && !isMutedRef.current) {
-      transportRef.current?.startListening(langRef.current);
-    }
-
+    // Single greeting source on first WELCOME load (wait until greeting audio finishes before starting mic!)
     const alreadyGreetedSession = (() => {
       try {
         return sessionStorage.getItem(welcomeGreetedKey(subdomain)) === "1";

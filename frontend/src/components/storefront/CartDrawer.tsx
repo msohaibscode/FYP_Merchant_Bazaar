@@ -22,7 +22,7 @@ export default function CartDrawer({
   if (!isOpen) return null;
 
   return (
-    <div style={{ position: "fixed", inset: 0, zIndex: 9999, display: "flex", justifyContent: "flex-end" }}>
+    <div style={{ position: "fixed", inset: 0, zIndex: 9990, display: "flex", justifyContent: "flex-end" }}>
       {/* Backdrop */}
       <div
         onClick={onClose}
@@ -45,7 +45,7 @@ export default function CartDrawer({
         boxShadow: "-4px 0 24px rgba(0, 0, 0, 0.15)",
         display: "flex",
         flexDirection: "column",
-        zIndex: 10000,
+        zIndex: 9991,
         animation: "slideIn 0.25s ease-out"
       }}>
         {/* Header */}

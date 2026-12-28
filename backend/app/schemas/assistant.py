@@ -40,6 +40,7 @@ class SalesmanChatRequest(BaseModel):
     history: List[ChatMessage] = Field(default_factory=list)
     session_id: Optional[str] = Field(None, description="Optional conversation session ID for persistent context")
     language: Optional[str] = Field("ur-PK", description="Language preference: ur-PK or en-US")
+    text_only: bool = Field(False, description="When true (Text mode), skip backend TTS synthesis completely")
 
 
 # ── Tool Calling Schemas ───────────────────────────────────────────────────────

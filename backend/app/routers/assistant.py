@@ -337,10 +337,12 @@ def _handle_booking_or_active_order(
         tts_t = rep if is_english else roman_urdu_to_urdu_script(rep)
         payload = None
         if book_res.get("success") and book_res.get("cart_item"):
+            active_oid = session_id or correlation_id
             payload = ToolCallPayload(
                 action="collect_order_info",
                 cart_item=book_res["cart_item"],
                 order_field=book_res.get("order_field", "name"),
+                order_summary=voice_order_service.get_full_summary(active_oid),
                 message=f"Added {book_res['cart_item'].get('product_name', '')} to cart",
             )
         elif book_res.get("already_placed"):
@@ -414,7 +416,11 @@ def _handle_booking_or_active_order(
                 rep = step_res.get("prompt") or (
                     f"Please share your {nf}." if is_english else f"Kindly apna {nf} batayein."
                 )
-                payload = ToolCallPayload(action="collect_order_info", order_field=nf)
+                payload = ToolCallPayload(
+                    action="collect_order_info",
+                    order_field=nf,
+                    order_summary=voice_order_service.get_full_summary(session_id),
+                )
             elif step_res.get("order_summary"):
                 summary = step_res["order_summary"]
                 rep = (
@@ -972,33 +978,42 @@ async def chat_with_salesman(
     default_voice = persona.voice_for_language(req.language or "ur-PK")
     voice = tts_service.get_locked_voice(req.session_id, req.language or "ur-PK") or default_voice
 
-    # ── Addressedness Gate ─────────────────────────────────────────────────
-    eval_res = await addressedness_service.evaluate_addressedness(
-        transcript=req.message,
-        store_name=store_name,
-        salesman_name=salesman_name,
-        session_id=req.session_id,
-        history=[{"role": m.role, "content": m.content} for m in req.history],
+    # ── Addressedness Gate (bypassed during active order form collection / explicit booking) ──
+    _active_order_sess = voice_order_service.get_session(req.session_id) if req.session_id else None
+    _order_in_progress = bool(
+        _active_order_sess
+        and _active_order_sess.state.value in {
+            "COLLECTING_NAME", "COLLECTING_EMAIL", "COLLECTING_PHONE",
+            "COLLECTING_ADDRESS", "ORDER_REVIEW_READY", "AWAITING_EXPLICIT_APPROVAL",
+        }
     )
-
-    if eval_res.action == "STAY_SILENT":
-        return SalesmanChatResponse(reply="", spoken_text="", suggested_action="stay_silent", audio_url=None)
-
-    if eval_res.action == "HOLD_TURN":
-        return SalesmanChatResponse(reply="", spoken_text="", suggested_action="hold_turn", audio_url=None)
-
-    if eval_res.action == "ASK_CLARIFICATION":
-        clarify_reply = "Sir, are you speaking with me?" if is_english else "Sir, kya aap mujhse mukhatab hain?"
-        clean_clarify = groq_service.clean_for_speech(clarify_reply)
-        clarify_tts = clean_clarify if is_english else roman_urdu_to_urdu_script(clean_clarify)
-        encoded_clarify = urllib.parse.quote(clarify_tts)
-        return SalesmanChatResponse(
-            reply=clarify_reply,
-            spoken_text=clean_clarify,
-            tts_text=clarify_tts,
-            suggested_action="ask_clarification",
-            audio_url=f"/api/assistant/public/tts?text={encoded_clarify}&voice={voice}",
+    if not _order_in_progress and not _is_booking_intent(req.message):
+        eval_res = await addressedness_service.evaluate_addressedness(
+            transcript=req.message,
+            store_name=store_name,
+            salesman_name=salesman_name,
+            session_id=req.session_id,
+            history=[{"role": m.role, "content": m.content} for m in req.history],
         )
+
+        if eval_res.action == "STAY_SILENT":
+            return SalesmanChatResponse(reply="", spoken_text="", suggested_action="stay_silent", audio_url=None)
+
+        if eval_res.action == "HOLD_TURN":
+            return SalesmanChatResponse(reply="", spoken_text="", suggested_action="hold_turn", audio_url=None)
+
+        if eval_res.action == "ASK_CLARIFICATION":
+            clarify_reply = "Sir, are you speaking with me?" if is_english else "Sir, kya aap mujhse mukhatab hain?"
+            clean_clarify = groq_service.clean_for_speech(clarify_reply)
+            clarify_tts = clean_clarify if is_english else roman_urdu_to_urdu_script(clean_clarify)
+            encoded_clarify = urllib.parse.quote(clarify_tts)
+            return SalesmanChatResponse(
+                reply=clarify_reply,
+                spoken_text=clean_clarify,
+                tts_text=clarify_tts,
+                suggested_action="ask_clarification",
+                audio_url=f"/api/assistant/public/tts?text={encoded_clarify}&voice={voice}",
+            )
 
     # ── Conversation Context ───────────────────────────────────────────────
     state_before = _snapshot_turn_state(req.session_id, clean_subdomain)
@@ -1472,7 +1487,7 @@ async def chat_with_salesman(
     first_sentence = tts_sentences[0] if tts_sentences else ""
     first_spoken = spoken_sentences[0] if spoken_sentences else spoken
 
-    tts_enabled = usage_decision == "FULL"
+    tts_enabled = (usage_decision == "FULL") and not bool(getattr(req, "text_only", False))
     audio_bytes: bytes | None = None
     used_voice = voice
 

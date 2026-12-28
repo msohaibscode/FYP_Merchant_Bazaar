@@ -209,6 +209,7 @@ class VoiceOrderService:
             customer_email="guest@merchantbazaar.com" if skip_email else None,
             skip_email=skip_email,
         )
+        self._compute_order_totals(session)
         self._sessions[session_id] = session
 
         prompts = _PROMPTS_URDU if "ur" in language.lower() else _PROMPTS_ENGLISH
@@ -687,6 +688,8 @@ class VoiceOrderService:
             return False, "Name must be at least 2 characters."
         if len(value) > 150:
             return False, "Name is too long (max 150 characters)."
+        if re.fullmatch(r"[\d\s+\-()]+", value):
+            return False, "Please provide a valid name using letters, not a phone number."
         return True, None
 
     @staticmethod

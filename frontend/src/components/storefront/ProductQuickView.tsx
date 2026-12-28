@@ -74,7 +74,7 @@ export default function ProductQuickView({
   };
 
   return (
-    <div style={{ position: "fixed", inset: 0, zIndex: 9998, display: "flex", alignItems: "center", justifyContent: "center", padding: "1rem" }}>
+    <div style={{ position: "fixed", inset: 0, zIndex: 9992, display: "flex", alignItems: "center", justifyContent: "center", padding: "1rem" }}>
       {/* Backdrop */}
       <div
         onClick={onClose}
@@ -95,7 +95,7 @@ export default function ProductQuickView({
         maxWidth: "600px",
         maxHeight: "90vh",
         overflowY: "auto",
-        zIndex: 9999,
+        zIndex: 9993,
         padding: "2rem",
         boxShadow: "0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 10px 10px -5px rgba(0, 0, 0, 0.04)"
       }}>

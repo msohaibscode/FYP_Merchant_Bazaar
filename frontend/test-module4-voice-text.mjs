@@ -19,10 +19,10 @@ const experience = read("src/components/salesman/AISalesmanExperience.tsx");
 const hook = read("src/hooks/useVoiceSalesman.ts");
 const elevenlabs = read("src/components/salesman/ElevenLabsRealtimeExperience.tsx");
 
-check("M4.1 AssistantPanel renders Voice/Text switch in both collapsed icon & expanded panel", () => {
+check("M4.1 AssistantPanel renders Voice/Text switch strictly INSIDE expanded compact panel", () => {
   assert.ok(assistantPanel.includes('data-testid="interaction-mode-switch"'));
   assert.ok(assistantPanel.includes('modeOption === "voice" ? "mode-voice-btn" : "mode-text-btn"'));
-  assert.ok(assistantPanel.includes("{renderModeSwitch(false)}"));
+  assert.ok(!assistantPanel.includes("{renderModeSwitch(false)}"));
   assert.ok(assistantPanel.includes("{renderModeSwitch(true)}"));
   assert.ok(assistantPanel.includes('interactionMode === "text"'));
   assert.ok(assistantPanel.includes('data-testid="pipeline-pause-btn"'));
@@ -30,7 +30,7 @@ check("M4.1 AssistantPanel renders Voice/Text switch in both collapsed icon & ex
 });
 
 check("M4.2 AISalesmanExperience keeps sticky state on Voice <-> Text switch & wires core pause/resume", () => {
-  assert.ok(experience.includes('useState<"voice" | "text">("voice")'));
+  assert.ok(experience.includes('useState<"voice" | "text">('));
   assert.ok(experience.includes("const switchInteractionMode = useCallback"));
   assert.ok(!experience.includes("stickySessionIdRef.current ="));
   assert.ok(experience.includes('interactionMode === "text" || voice.isStopped || voice.micManuallyOff'));

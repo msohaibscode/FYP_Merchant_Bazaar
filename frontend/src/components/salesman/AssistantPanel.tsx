@@ -16,6 +16,7 @@ import type { SalesmanActionState } from "./useSalesmanActions";
  *  4. Mic On/Off button + "Shop Manually" button
  */
 export default function AssistantPanel({
+  storeSlug = "",
   storeName,
   salesmanName,
   primaryColor,
@@ -43,6 +44,7 @@ export default function AssistantPanel({
   onPanelReopen,
   onPanelCollapse,
 }: {
+  storeSlug?: string;
   storeName: string;
   salesmanName: string;
   primaryColor: string;
@@ -89,6 +91,25 @@ export default function AssistantPanel({
   const textInputRef = React.useRef<HTMLInputElement | null>(null);
   const displaySalesmanName = formatSalesmanName(salesmanName, "AI Salesman");
 
+  const persistCollapsedState = (nextCollapsed: boolean) => {
+    setCollapsed(nextCollapsed);
+    if (typeof window !== "undefined" && storeSlug) {
+      try {
+        sessionStorage.setItem(`mb_panel_open_${storeSlug}`, nextCollapsed ? "0" : "1");
+      } catch {}
+    }
+  };
+
+  useEffect(() => {
+    if (typeof window === "undefined" || !storeSlug) return;
+    try {
+      if (sessionStorage.getItem(`mb_panel_open_${storeSlug}`) === "1") {
+        hasUserToggledRef.current = true;
+        setCollapsed(false);
+      }
+    } catch {}
+  }, [storeSlug]);
+
   const renderModeSwitch = (inPanel = false) => (
     <div
       role="group"
@@ -119,7 +140,7 @@ export default function AssistantPanel({
               if (modeOption === "text") {
                 if (collapsed) {
                   hasUserToggledRef.current = true;
-                  setCollapsed(false);
+                  persistCollapsedState(false);
                   onPanelReopen?.();
                 }
                 setTimeout(() => textInputRef.current?.focus(), 60);
@@ -158,7 +179,7 @@ export default function AssistantPanel({
     apply(mq.matches);
     const onChange = () => apply(mq.matches);
     mq.addEventListener("change", onChange);
-    const onCollapseForCard = () => setCollapsed(true);
+    const onCollapseForCard = () => persistCollapsedState(true);
     window.addEventListener("salesman:collapse_for_card", onCollapseForCard);
     return () => {
       mq.removeEventListener("change", onChange);
@@ -166,104 +187,85 @@ export default function AssistantPanel({
     };
   }, []);
 
-  /* ── Collapsed state: small round corner icon on mobile, pill on desktop, plus Voice/Text switch ── */
+  /* ── Collapsed state: ONLY small corner icon (Voice/Text switch lives INSIDE expanded panel) ── */
   if (collapsed) {
     if (isNarrow) {
       return (
-        <div
-          style={{
-            position: "fixed",
-            bottom: "16px",
-            right: "16px",
-            zIndex: 9998,
-            display: "flex",
-            alignItems: "center",
-            gap: "0.45rem",
-          }}
-        >
-          {renderModeSwitch(false)}
-          <button
-            type="button"
-            data-testid="mobile-salesman-icon"
-            onClick={() => {
-              hasUserToggledRef.current = true;
-              setCollapsed(false);
-              onPanelReopen?.();
-            }}
-            aria-label={`Open ${displaySalesmanName} AI Salesman`}
-            style={{
-              width: "52px",
-              height: "52px",
-              background: primaryColor,
-              color: "#fff",
-              border: "none",
-              borderRadius: "9999px",
-              padding: 0,
-              boxShadow: isSpeaking
-                ? `0 0 0 5px ${primaryColor}33, 0 6px 20px rgba(0,0,0,0.24)`
-                : "0 6px 20px rgba(0,0,0,0.22)",
-              cursor: "pointer",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-              fontSize: "1.35rem",
-              transition: "box-shadow 0.25s ease",
-              flexShrink: 0,
-            }}
-          >
-            <span aria-hidden="true">👨‍💼</span>
-          </button>
-        </div>
-      );
-    }
-    return (
-      <div
-        style={{
-          position: "fixed",
-          bottom: "20px",
-          right: "20px",
-          zIndex: 9998,
-          display: "flex",
-          alignItems: "center",
-          gap: "0.45rem",
-        }}
-      >
-        {renderModeSwitch(false)}
         <button
           type="button"
-          data-testid="salesman-icon"
+          data-testid="mobile-salesman-icon"
           onClick={() => {
             hasUserToggledRef.current = true;
-            setCollapsed(false);
+            persistCollapsedState(false);
             onPanelReopen?.();
           }}
           aria-label={`Open ${displaySalesmanName} AI Salesman`}
           style={{
-            height: "44px",
+            position: "fixed",
+            bottom: "16px",
+            right: "16px",
+            width: "52px",
+            height: "52px",
+            zIndex: 10020,
             background: primaryColor,
             color: "#fff",
             border: "none",
             borderRadius: "9999px",
-            padding: "0 0.95rem",
-            fontWeight: 700,
-            fontSize: "0.8rem",
+            padding: 0,
             boxShadow: isSpeaking
-              ? `0 0 0 4px ${primaryColor}33, 0 6px 20px rgba(0,0,0,0.22)`
-              : "0 6px 20px rgba(0,0,0,0.2)",
+              ? `0 0 0 5px ${primaryColor}33, 0 6px 20px rgba(0,0,0,0.24)`
+              : "0 6px 20px rgba(0,0,0,0.22)",
             cursor: "pointer",
             display: "flex",
             alignItems: "center",
-            gap: "0.4rem",
+            justifyContent: "center",
+            fontSize: "1.35rem",
+            transition: "box-shadow 0.25s ease",
           }}
         >
-          <span style={{ fontSize: "1.1rem" }}>👨‍💼</span>
-          <span>{displaySalesmanName}</span>
+          <span aria-hidden="true">👨‍💼</span>
         </button>
-      </div>
+      );
+    }
+    return (
+      <button
+        type="button"
+        data-testid="salesman-icon"
+        onClick={() => {
+          hasUserToggledRef.current = true;
+          persistCollapsedState(false);
+          onPanelReopen?.();
+        }}
+        aria-label={`Open ${displaySalesmanName} AI Salesman`}
+        style={{
+          position: "fixed",
+          bottom: "20px",
+          right: "20px",
+          height: "44px",
+          zIndex: 10020,
+          background: primaryColor,
+          color: "#fff",
+          border: "none",
+          borderRadius: "9999px",
+          padding: "0 0.95rem",
+          fontWeight: 700,
+          fontSize: "0.8rem",
+          boxShadow: isSpeaking
+            ? `0 0 0 4px ${primaryColor}33, 0 6px 20px rgba(0,0,0,0.22)`
+            : "0 6px 20px rgba(0,0,0,0.2)",
+          cursor: "pointer",
+          display: "flex",
+          alignItems: "center",
+          gap: "0.4rem",
+        }}
+      >
+        <span style={{ fontSize: "1.1rem" }}>👨‍💼</span>
+        <span>{displaySalesmanName}</span>
+      </button>
     );
   }
 
-  /* ── Panel position — bottom-sheet on mobile (<900px), corner card on desktop ── */
+  /* ── Panel position — bottom-sheet on mobile (<900px), corner card on desktop, always on top ── */
   const panelStyle: React.CSSProperties = isNarrow
     ? {
         position: "fixed",
@@ -276,7 +278,7 @@ export default function AssistantPanel({
         overflowY: "auto",
         borderRadius: "16px 16px 0 0",
         padding: "0.55rem 0.75rem",
-        zIndex: 9998,
+        zIndex: 10020,
       }
     : {
         position: "fixed",
@@ -287,7 +289,7 @@ export default function AssistantPanel({
         overflowY: "auto",
         borderRadius: "16px",
         padding: "0.75rem",
-        zIndex: 9998,
+        zIndex: 10020,
       };
 
   const displayText =
@@ -312,7 +314,7 @@ export default function AssistantPanel({
         if (isNarrow && startY !== null && endY !== null && endY - startY > 45) {
           hasUserToggledRef.current = true;
           onPanelCollapse?.();
-          setCollapsed(true);
+          persistCollapsedState(true);
         }
       }}
       style={{
@@ -358,7 +360,7 @@ export default function AssistantPanel({
           onClick={() => {
             hasUserToggledRef.current = true;
             onPanelCollapse?.();
-            setCollapsed(true);
+            persistCollapsedState(true);
           }}
           aria-label="Collapse"
           style={{
@@ -613,7 +615,7 @@ export default function AssistantPanel({
         <button
           type="button"
           onClick={() => {
-            setCollapsed(true);
+            persistCollapsedState(true);
             onManualMode();
           }}
           style={{

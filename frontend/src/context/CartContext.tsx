@@ -25,20 +25,32 @@ const CART_KEY = "mb_cart";
 export function CartProvider({ children, storeSlug }: { children: React.ReactNode; storeSlug: string }) {
   const [items, setItems] = useState<CartItem[]>([]);
 
-  // Load cart from localStorage on mount — scoped per store
+  const persistCart = useCallback(
+    (next: CartItem[]) => {
+      if (typeof window !== "undefined" && storeSlug) {
+        try {
+          localStorage.setItem(`${CART_KEY}_${storeSlug}`, JSON.stringify(next));
+        } catch {}
+      }
+      return next;
+    },
+    [storeSlug]
+  );
+
+  // Load cart from localStorage on mount — scoped per store (never overwrite on initial mount!)
   useEffect(() => {
     try {
       const stored = localStorage.getItem(`${CART_KEY}_${storeSlug}`);
-      if (stored) setItems(JSON.parse(stored));
+      if (stored) {
+        const parsed = JSON.parse(stored);
+        if (Array.isArray(parsed)) setItems(parsed);
+      } else {
+        setItems([]);
+      }
     } catch {
       setItems([]);
     }
   }, [storeSlug]);
-
-  // Persist to localStorage on every change
-  useEffect(() => {
-    localStorage.setItem(`${CART_KEY}_${storeSlug}`, JSON.stringify(items));
-  }, [items, storeSlug]);
 
   const addItem = useCallback((newItem: CartItem) => {
     setItems((prev) => {
@@ -46,21 +58,23 @@ export function CartProvider({ children, storeSlug }: { children: React.ReactNod
         (i) => i.product_id === newItem.product_id && i.variant_id === newItem.variant_id
       );
       if (existing) {
-        return prev.map((i) =>
-          i.product_id === newItem.product_id && i.variant_id === newItem.variant_id
-            ? { ...i, quantity: i.quantity + newItem.quantity }
-            : i
+        return persistCart(
+          prev.map((i) =>
+            i.product_id === newItem.product_id && i.variant_id === newItem.variant_id
+              ? { ...i, quantity: i.quantity + newItem.quantity }
+              : i
+          )
         );
       }
-      return [...prev, newItem];
+      return persistCart([...prev, newItem]);
     });
-  }, []);
+  }, [persistCart]);
 
   const removeItem = useCallback((product_id: string, variant_id?: string) => {
     setItems((prev) =>
-      prev.filter((i) => !(i.product_id === product_id && i.variant_id === variant_id))
+      persistCart(prev.filter((i) => !(i.product_id === product_id && i.variant_id === variant_id)))
     );
-  }, []);
+  }, [persistCart]);
 
   const updateQuantity = useCallback((product_id: string, quantity: number, variant_id?: string) => {
     if (quantity <= 0) {
@@ -68,15 +82,17 @@ export function CartProvider({ children, storeSlug }: { children: React.ReactNod
       return;
     }
     setItems((prev) =>
-      prev.map((i) =>
-        i.product_id === product_id && i.variant_id === variant_id ? { ...i, quantity } : i
+      persistCart(
+        prev.map((i) =>
+          i.product_id === product_id && i.variant_id === variant_id ? { ...i, quantity } : i
+        )
       )
     );
-  }, [removeItem]);
+  }, [removeItem, persistCart]);
 
   const clearCart = useCallback(() => {
-    setItems([]);
-  }, []);
+    setItems(persistCart([]));
+  }, [persistCart]);
 
   const updateVariant = useCallback(
     (
@@ -86,21 +102,23 @@ export function CartProvider({ children, storeSlug }: { children: React.ReactNod
       basePrice: number
     ) => {
       setItems((prev) =>
-        prev.map((i) => {
-          if (i.product_id === product_id && i.variant_id === oldVariantId) {
-            const extra = Number(newVariant.extra_price) || 0;
-            return {
-              ...i,
-              variant_id: newVariant.id,
-              variant_info: `${newVariant.variant_type}: ${newVariant.variant_value}`,
-              price: basePrice + extra,
-            };
-          }
-          return i;
-        })
+        persistCart(
+          prev.map((i) => {
+            if (i.product_id === product_id && i.variant_id === oldVariantId) {
+              const extra = Number(newVariant.extra_price) || 0;
+              return {
+                ...i,
+                variant_id: newVariant.id,
+                variant_info: `${newVariant.variant_type}: ${newVariant.variant_value}`,
+                price: basePrice + extra,
+              };
+            }
+            return i;
+          })
+        )
       );
     },
-    []
+    [persistCart]
   );
 
   const totalItems = items.reduce((sum, i) => sum + i.quantity, 0);
