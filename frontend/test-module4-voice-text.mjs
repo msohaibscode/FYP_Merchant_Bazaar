@@ -26,7 +26,7 @@ check("M4.1 AssistantPanel renders Voice/Text switch in both collapsed icon & ex
   assert.ok(assistantPanel.includes("{renderModeSwitch(true)}"));
   assert.ok(assistantPanel.includes('interactionMode === "text"'));
   assert.ok(assistantPanel.includes('data-testid="pipeline-pause-btn"'));
-  assert.ok(assistantPanel.includes('{interactionMode === "voice" && ('));
+  assert.ok(assistantPanel.includes('data-testid="pipeline-mic-btn"'));
 });
 
 check("M4.2 AISalesmanExperience keeps sticky state on Voice <-> Text switch & wires core pause/resume", () => {

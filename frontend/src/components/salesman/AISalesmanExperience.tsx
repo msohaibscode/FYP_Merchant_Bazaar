@@ -1,10 +1,10 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import api from "@/lib/api";
 import { useVoiceSalesman } from "@/hooks/useVoiceSalesman";
 import { useReducedMotion } from "@/hooks/useReducedMotion";
-import { assistantWebSocket } from "@/services/assistantWebSocket";
+import AnimatedSalesmanCharacter from "./AnimatedSalesmanCharacter";
 import WelcomeOverlay from "./WelcomeOverlay";
 import AssistantPanel from "./AssistantPanel";
 import ElevenLabsRealtimeExperience from "./ElevenLabsRealtimeExperience";
@@ -47,7 +47,7 @@ import {
  * It reuses the existing voice hook, WebSocket session id, chat endpoint and
  * global `salesman:action` event contract — no existing file had to change.
  */
-type Stage = "WELCOME" | "TRANSITIONING" | "SHOPPING";
+type Stage = "WELCOME" | "SHOPPING";
 
 /** Shared returning-visitor & session-stage resolver used identically by BOTH adapters. */
 export function resolveInitialStage(subdomain: string): { stage: "WELCOME" | "SHOPPING"; reason: string; customerName: string | null } {
@@ -94,17 +94,23 @@ export default function AISalesmanExperience({
   const [voiceMode, setVoiceMode] = useState<"loading" | "pipeline" | "elevenlabs" | "error">("loading");
   const [salesmanName, setSalesmanName] = useState<string>("Asad");
   const [salesmanGender, setSalesmanGender] = useState<"male" | "female">("male");
-  const [initialDecision, setInitialDecision] = useState<{ stage: "WELCOME" | "SHOPPING"; reason: string; customerName: string | null }>(() =>
-    resolveInitialStage(subdomain)
-  );
+  const [initialDecision, setInitialDecision] = useState<{ stage: "WELCOME" | "SHOPPING"; reason: string; customerName: string | null }>({
+    stage: "WELCOME",
+    reason: "initial",
+    customerName: null,
+  });
   const [retryTick, setRetryTick] = useState(0);
+
+  useLayoutEffect(() => {
+    if (!subdomain) return;
+    const decision = resolveInitialStage(subdomain);
+    setInitialDecision(decision);
+    console.log("[WelcomeStageInit]", { subdomain, stage: decision.stage, reason: decision.reason });
+  }, [subdomain]);
 
   useEffect(() => {
     if (!subdomain) return;
     let active = true;
-    const decision = resolveInitialStage(subdomain);
-    setInitialDecision(decision);
-    console.log("[WelcomeStageInit]", { subdomain, stage: decision.stage, reason: decision.reason });
     api
       .get(`/assistant/elevenlabs/config/${subdomain}`)
       .then((res) => {
@@ -129,7 +135,45 @@ export default function AISalesmanExperience({
   }, [subdomain, retryTick]);
 
   if (voiceMode === "loading") {
-    return null;
+    if (initialDecision.stage !== "WELCOME") {
+      return null;
+    }
+    return (
+      <div
+        role="dialog"
+        aria-label="Loading AI Salesman welcome"
+        data-testid="welcome-loading-gate"
+        style={{
+          position: "fixed",
+          inset: 0,
+          zIndex: 10000,
+          backgroundColor: "#000",
+          display: "flex",
+          flexDirection: "column",
+          alignItems: "center",
+          justifyContent: "center",
+          padding: "1.5rem",
+          fontFamily: "var(--font-geist-sans), sans-serif",
+        }}
+      >
+        <AnimatedSalesmanCharacter
+          state="greeting"
+          size={190}
+          primaryColor={primaryColor}
+          reducedMotion={false}
+        />
+        <div
+          style={{
+            marginTop: "1rem",
+            color: "#e2e8f0",
+            fontSize: "0.92rem",
+            fontWeight: 600,
+          }}
+        >
+          Assalam-o-Alaikum! Preparing assistant...
+        </div>
+      </div>
+    );
   }
 
   if (voiceMode === "error") {
@@ -411,13 +455,6 @@ function PipelineSalesmanExperience({
     if (stage !== "WELCOME" || !pendingRedirectName || redirectTriggeredRef.current) return;
     transitionToStoreWithName(pendingRedirectName);
   }, [stage, pendingRedirectName, transitionToStoreWithName]);
-
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    const onCancelActions = () => {};
-    window.addEventListener("salesman:cancel_actions", onCancelActions);
-    return () => window.removeEventListener("salesman:cancel_actions", onCancelActions);
-  }, []);
 
   // Ensure microphone starts/restarts cleanly whenever entering SHOPPING stage
   // Respect explicit user Mic Off (`voice.micManuallyOff`) — never fight user controls

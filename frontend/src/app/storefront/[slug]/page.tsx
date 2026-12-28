@@ -506,11 +506,7 @@ function StorefrontContent({ slug }: { slug: string }) {
 
   const primaryColor = store?.settings?.primary_color || "#1a5c38";
 
-  if (loading) {
-    return <Preloader label="Loading Storefront..." size={44} fullScreen={true} />;
-  }
-
-  if (notFound || !store) {
+  if (notFound || (!loading && !store)) {
     return (
       <div style={{ minHeight: "100vh", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", background: "#f8faf9", padding: "2rem", textAlign: "center" }}>
         <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="#9ca3af" strokeWidth="1.5" style={{ marginBottom: "1rem" }}>
@@ -527,6 +523,15 @@ function StorefrontContent({ slug }: { slug: string }) {
           Return to Merchant Bazaar
         </Link>
       </div>
+    );
+  }
+
+  if (loading || !store) {
+    return (
+      <>
+        <Preloader label="Loading Storefront..." size={44} fullScreen={true} />
+        <AISalesmanExperience subdomain={slug} storeName={slug} primaryColor={primaryColor} />
+      </>
     );
   }
 

@@ -282,8 +282,8 @@ export default function AssistantPanel({
         position: "fixed",
         right: "20px",
         bottom: "20px",
-        width: "260px",
-        maxHeight: "min(410px, 55vh)",
+        width: "280px",
+        maxHeight: "min(420px, 58vh)",
         overflowY: "auto",
         borderRadius: "16px",
         padding: "0.75rem",
@@ -555,30 +555,35 @@ export default function AssistantPanel({
         </button>
       </form>
 
-      {/* Mic On/Off (Voice mode), Pause/Resume & Shop Manually controls */}
+      {/* Mic On/Off, Pause/Resume & Shop Manually controls (all visible inside compact panel) */}
       <div style={{ display: "flex", gap: "0.35rem", marginTop: "0.45rem" }}>
-        {interactionMode === "voice" && (
-          <button
-            type="button"
-            onClick={onToggleMic}
-            aria-pressed={isListening}
-            aria-label={isListening ? "Turn microphone off" : "Turn microphone on"}
-            style={{
-              flex: 1,
-              padding: "0.42rem 0.35rem",
-              borderRadius: "8px",
-              border: isListening ? `1px solid ${primaryColor}` : "1px solid #d1d5db",
-              background: isListening ? `${primaryColor}12` : "#f9fafb",
-              color: isListening ? primaryColor : "#4b5563",
-              fontSize: "0.7rem",
-              fontWeight: 700,
-              cursor: "pointer",
-              whiteSpace: "nowrap",
-            }}
-          >
-            {isListening ? "🎙️ Mic On" : "🎤 Mic Off"}
-          </button>
-        )}
+        <button
+          type="button"
+          data-testid="pipeline-mic-btn"
+          onClick={() => {
+            if (interactionMode === "text") {
+              onChangeInteractionMode?.("voice");
+            } else {
+              onToggleMic();
+            }
+          }}
+          aria-pressed={interactionMode === "voice" && isListening}
+          aria-label={isListening ? "Turn microphone off" : "Turn microphone on"}
+          style={{
+            flex: 1,
+            padding: "0.42rem 0.3rem",
+            borderRadius: "8px",
+            border: interactionMode === "voice" && isListening ? `1px solid ${primaryColor}` : "1px solid #d1d5db",
+            background: interactionMode === "voice" && isListening ? `${primaryColor}12` : "#f9fafb",
+            color: interactionMode === "voice" && isListening ? primaryColor : "#4b5563",
+            fontSize: "0.69rem",
+            fontWeight: 700,
+            cursor: "pointer",
+            whiteSpace: "nowrap",
+          }}
+        >
+          {interactionMode === "voice" && isListening ? "🎙️ Mic On" : "🎤 Mic Off"}
+        </button>
         <button
           type="button"
           data-testid="pipeline-pause-btn"
