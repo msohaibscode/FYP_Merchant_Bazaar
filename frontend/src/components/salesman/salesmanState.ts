@@ -112,10 +112,10 @@ export function canTransition(from: SalesmanUiState, to: SalesmanUiState): boole
 
 // ── Optional customer-name handling ───────────────────────────────────────────
 const GREETING_PREFIX_RE =
-  /^(?:assalam[- ]?o[- ]?alaikum|assalamualaikum|wa[- ]?alaikum\s+assalam|wa[- ]?alaikum\s+salam|walaikum\s+assalam|walaikum\s+salam|walekumsalam|walaikumsalam|salam|hello|hi|hey|ji|haan\s*ji|han\s*ji|السلام\s*علیکم|وعلیکم\s*السلام|سلام|ہیلو|جی)\b[\s,!.\u060C\u06D4]*/i;
+  /^(?:assalam[- ]?o[- ]?alaikum|assalamualaikum|assalamoalaikum|wa[- ]?alaikum\s+assalam|wa[- ]?alaikum\s+salam|walaikum\s+assalam|walaikum\s+salam|walekumsalam|walaikumsalam|aoa|salam|hello|hi|hey|ji|haan\s*ji|han\s*ji|السلام\s*علیکم|وعلیکم\s*السلام|سلام|ہیلو|جی)\b[\s,!.\u060C\u06D4]*/i;
 
 const SALAM_GREETING_ONLY_RE =
-  /^(?:(?:assalam[- ]?o[- ]?alaikum|assalamualaikum|wa[- ]?alaikum\s+(?:as)?salam|walaikum\s+(?:as)?salam|walekumsalam|walaikumsalam|salam|hello|hi|hey|ji|haan\s*ji|han\s*ji|shukriya|thanks|theek\s+hoon|main\s+theek\s+hoon|khuda\s+hafiz|allah\s+hafiz|السلام\s*علیکم|وعلیکم\s*السلام|سلام|ہیلو|جی|شکریہ)[\s,!.\u060C\u06D4]*)+$/i;
+  /^(?:(?:assalam[- ]?o[- ]?alaikum|assalamualaikum|assalamoalaikum|wa[- ]?alaikum\s+(?:as)?salam|walaikum\s+(?:as)?salam|walekumsalam|walaikumsalam|aoa|salam|hello|hi|hey|ji|haan\s*ji|han\s*ji|han|jee|shukriya|thanks|theek\s+hoon|main\s+theek\s+hoon|khuda\s+hafiz|allah\s+hafiz|السلام\s*علیکم|وعلیکم\s*السلام|سلام|ہیلو|جی|شکریہ)[\s,!.\u060C\u06D4]*)+$/i;
 
 const NAME_PATTERNS: RegExp[] = [
   /(?:my name is|my name's|call me|i am|i'm|this is|my\s*self)\s+([a-zA-Z][a-zA-Z .'-]{1,60})/i,
@@ -135,8 +135,8 @@ const REFUSAL_PATTERNS: RegExp[] = [
 const NON_NAME_WORDS = new Set([
   "looking", "interested", "shopping", "browsing", "want", "wanting",
   "here", "just", "only", "not", "fine", "okay", "ok", "please", "and", "or", "aur",
-  "hello", "hi", "hey", "salam", "assalam", "assalamualaikum", "alaikum", "wa", "walaikum", "walekumsalam", "walaikumsalam",
-  "ji", "haan", "hanji", "nahi",
+  "hello", "hi", "hey", "aoa", "salam", "assalam", "assalamualaikum", "assalamoalaikum", "alaikum", "wa", "walaikum", "walekumsalam", "walaikumsalam",
+  "ji", "haan", "han", "hanji", "jee", "nahi",
   "yes", "no", "thanks", "thank", "shukriya", "shirt", "shirts", "suit", "suits",
   "clothes", "price", "rate", "start", "products", "store", "shop", "help",
   "show", "dikhao", "chahiye", "lena", "buy", "order", "checkout", "cart", "sir",

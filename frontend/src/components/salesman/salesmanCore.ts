@@ -99,7 +99,9 @@ export function isManualShoppingCommand(text: string): boolean {
 const INVALID_SAVED_NAMES = new Set([
   "guest", "user", "customer", "anonymous", "anon", "unknown", "none", "null", "undefined",
   "test", "tester", "admin", "sir", "madam", "maam", "bhai", "sahab", "saab",
-  "manual", "shopping", "skip", "ok", "okay", "yes", "no", "hi", "hello", "salam",
+  "manual", "shopping", "skip", "ok", "okay", "yes", "no",
+  "hi", "hello", "hey", "salam", "aoa", "assalam", "assalamualaikum", "assalamoalaikum",
+  "alaikum", "wa", "walaikum", "walekumsalam", "walaikumsalam", "ji", "haan", "han", "hanji", "jee",
 ]);
 
 /**

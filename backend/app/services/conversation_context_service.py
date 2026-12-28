@@ -27,7 +27,7 @@ COMMON_NON_NAMES = {
     "dress", "dresses", "kurta", "shoes", "bag", "bags", "product", "products", "catalog",
     "collection", "looking", "interested", "shopping", "browsing", "want", "wanting", "buy",
     "buying", "order", "checkout", "cart", "skip", "start", "dikhao", "chahiye", "lena",
-    "sirf", "only", "just", "wa", "alaikum", "assalam", "assalamualaikum", "walaikum", "walekumsalam", "walaikumsalam", "salam",
+    "sirf", "only", "just", "wa", "alaikum", "aoa", "assalam", "assalamualaikum", "assalamoalaikum", "walaikum", "walekumsalam", "walaikumsalam", "salam",
     "ab", "aur", "bhi", "kuch", "kar", "karo", "wala", "wali", "sab", "saari", "cheezein",
     "watch", "watches", "ghari", "dupatta", "headphones", "earbuds", "running", "sandals",
     "bottle", "perfume", "book", "show", "item", "items", "category",
@@ -42,7 +42,7 @@ COMMON_NON_NAMES = {
 }
 
 _GREETING_PREFIX_RE = re.compile(
-    r"^(?:assalam[- ]?o[- ]?alaikum|assalamualaikum|wa[- ]?alaikum\s+(?:as)?salam|walaikum\s+(?:as)?salam|walekumsalam|walaikumsalam|salam|hello|hi|hey|ji|haan\s*ji|han\s*ji|السلام\s*علیکم|وعلیکم\s*السلام|سلام|ہیلو|جی)\b[\s,!.\u060C\u06D4]*",
+    r"^(?:assalam[- ]?o[- ]?alaikum|assalamualaikum|assalamoalaikum|wa[- ]?alaikum\s+(?:as)?salam|walaikum\s+(?:as)?salam|walekumsalam|walaikumsalam|aoa|salam|hello|hi|hey|ji|haan\s*ji|han\s*ji|السلام\s*علیکم|وعلیکم\s*السلام|سلام|ہیلو|جی)\b[\s,!.\u060C\u06D4]*",
     re.IGNORECASE,
 )
 

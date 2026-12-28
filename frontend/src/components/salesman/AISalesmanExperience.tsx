@@ -65,8 +65,9 @@ export function resolveInitialStage(subdomain: string): { stage: "WELCOME" | "SH
       return { stage: "SHOPPING", reason: `returning_customer:${cleanName}`, customerName: cleanName };
     }
     if (rawSaved !== null) {
-      // Purge invalid/stale placeholder names so fresh visitors ALWAYS see black welcome character
+      // Purge invalid/stale placeholder names (e.g. "guest", "Aoa") so fresh visitors ALWAYS see black welcome character
       localStorage.removeItem(customerNameKey(subdomain));
+      sessionStorage.removeItem(welcomeKey(subdomain));
     }
     if (sessionStorage.getItem(welcomeKey(subdomain)) === "1") {
       return { stage: "SHOPPING", reason: "session_welcome_done", customerName: null };
@@ -422,17 +423,17 @@ function PipelineSalesmanExperience({
   // Respect explicit user Mic Off (`voice.micManuallyOff`) — never fight user controls
   useEffect(() => {
     if (stage !== "SHOPPING") return;
-    if (agentDisabled || manualMode || paused || interactionMode === "text" || voice.isStopped || voice.micManuallyOff) return;
+    if (agentDisabled || manualMode || paused || interactionMode === "text" || voice.isStopped || voice.micManuallyOff || voice.micError) return;
     if (!voice.isSpeaking && !voice.isListening) {
       const t = window.setTimeout(() => {
-        if (!voice.isSpeaking && !voice.isStopped && !voice.micManuallyOff) {
+        if (!voice.isSpeaking && !voice.isStopped && !voice.micManuallyOff && !voice.micError) {
           console.log("[Voice][StageSync] SHOPPING active — starting mic");
           voice.startMic();
         }
       }, 200);
       return () => window.clearTimeout(t);
     }
-  }, [stage, agentDisabled, manualMode, paused, interactionMode, voice.isStopped, voice.micManuallyOff, voice.isSpeaking, voice.isListening, voice]);
+  }, [stage, agentDisabled, manualMode, paused, interactionMode, voice.isStopped, voice.micManuallyOff, voice.micError, voice.isSpeaking, voice.isListening, voice]);
 
   // Optional typed-name submission — immediately moves to store and greets by name.
   const submitName = useCallback(

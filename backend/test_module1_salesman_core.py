@@ -17,6 +17,7 @@ from app.main import app
 from app.database import SessionLocal
 from app.config import settings
 from app.models.store import Store
+from app.models.user import User
 from app.models.store_knowledge import StoreKnowledge
 from app.models.product import Product, ProductStatus
 from app.services import salesman_core, knowledge_service, tts_service
@@ -107,8 +108,30 @@ def run_tests():
         assert not hasattr(upd, "voice_mode") or "voice_mode" not in StoreKnowledgeUpdate.model_fields
         print("[PASS] 04. Store Admin schema blocks voice_mode field")
 
-        # 4b. Super Admin endpoint controls voice_mode; anonymous/seller cannot use it
-        unauth = client.put(f"/api/admin/stores/{store.id}/voice-mode", json={"voice_mode": "pipeline"})
+        # 4b. Super Admin endpoint controls voice_mode on an isolated temporary test store
+        # NEVER mutate real live stores (e.g. sohaibstore) during automated tests!
+        tmp_suffix = uuid.uuid4().hex[:8]
+        tmp_user = User(
+            name="Test Seller",
+            email=f"m1_tmp_{tmp_suffix}@example.com",
+            hashed_password="x",
+            is_active=True,
+        )
+        db.add(tmp_user)
+        db.flush()
+        tmp_store = Store(
+            seller_id=tmp_user.id,
+            name="TempVoiceStore",
+            slug=f"tmpvoicestore-{tmp_suffix}",
+        )
+        db.add(tmp_store)
+        db.flush()
+        tmp_kn = knowledge_service.get_or_create_knowledge(db, tmp_store.id)
+        tmp_kn.salesman_name = "ahamd"
+        tmp_kn.salesman_gender = "male"
+        db.commit()
+
+        unauth = client.put(f"/api/admin/stores/{tmp_store.id}/voice-mode", json={"voice_mode": "pipeline"})
         assert unauth.status_code in (401, 403), f"Expected 401/403, got {unauth.status_code}"
 
         admin_token = create_access_token({"sub": "admin", "email": settings.ADMIN_EMAIL, "role": "admin"})
@@ -116,12 +139,12 @@ def run_tests():
 
         # Switch to pipeline -> pipeline /welcome succeeds with 200 & signed_url returns 400
         sw_pipe = client.put(
-            f"/api/admin/stores/{store.id}/voice-mode",
+            f"/api/admin/stores/{tmp_store.id}/voice-mode",
             json={"voice_mode": "pipeline"},
             headers=admin_hdrs,
         )
         assert sw_pipe.status_code == 200 and sw_pipe.json()["voice_mode"] == "pipeline", sw_pipe.text
-        w_pipe = client.get("/api/assistant/public/sohaibstore/welcome?language=ur-PK")
+        w_pipe = client.get(f"/api/assistant/public/{tmp_store.slug}/welcome?language=ur-PK")
         assert w_pipe.status_code == 200, w_pipe.text
         w_json = w_pipe.json()
         assert w_json["voice_mode"] == "pipeline"
@@ -129,23 +152,23 @@ def run_tests():
         assert w_json["voice"] in ("ur-PK-AsadNeural", "ur-IN-SalmanNeural")
         assert w_json["core_event"]["event"] == "greeting"
 
-        su_blocked = client.post("/api/assistant/elevenlabs/signed_url", json={"store_slug": "sohaibstore"})
+        su_blocked = client.post("/api/assistant/elevenlabs/signed_url", json={"store_slug": tmp_store.slug})
         assert su_blocked.status_code == 400, f"Expected 400 on signed_url in pipeline mode, got {su_blocked.status_code}"
 
         # Switch to elevenlabs -> pipeline /welcome & /chat fail closed (409 Conflict, ZERO silent fallback!)
         sw_el = client.put(
-            f"/api/admin/stores/{store.id}/voice-mode",
+            f"/api/admin/stores/{tmp_store.id}/voice-mode",
             json={"voice_mode": "elevenlabs"},
             headers=admin_hdrs,
         )
         assert sw_el.status_code == 200 and sw_el.json()["voice_mode"] == "elevenlabs"
-        w_blocked = client.get("/api/assistant/public/sohaibstore/welcome?language=ur-PK")
+        w_blocked = client.get(f"/api/assistant/public/{tmp_store.slug}/welcome?language=ur-PK")
         assert w_blocked.status_code == 409, f"Expected 409 when calling pipeline welcome in elevenlabs mode, got {w_blocked.status_code}"
-        c_blocked = client.post("/api/assistant/public/sohaibstore/chat", json={"message": "watches dikhao", "history": []})
+        c_blocked = client.post(f"/api/assistant/public/{tmp_store.slug}/chat", json={"message": "watches dikhao", "history": []})
         assert c_blocked.status_code == 409, f"Expected 409 when calling pipeline chat in elevenlabs mode, got {c_blocked.status_code}"
-        cfg_el = client.get("/api/assistant/elevenlabs/config/sohaibstore").json()
+        cfg_el = client.get(f"/api/assistant/elevenlabs/config/{tmp_store.slug}").json()
         assert cfg_el["voice_mode"] == "elevenlabs" and cfg_el["salesman_name"] == "Ahamd" and cfg_el["salesman_gender"] == "male"
-        print("[PASS] 05. Super Admin voice_mode switch strictly enforced across both modes (zero silent fallback)")
+        print("[PASS] 05. Super Admin voice_mode switch strictly enforced across both modes on isolated store (zero silent fallback)")
 
         # 5. Same scripted turns produce matching core events + DB prices on shared core layer
         watches_res = salesman_core.core_search_products(store, db, category="Watches", session_id="parity-1")
@@ -209,13 +232,13 @@ def run_tests():
         print("[PASS] 07. ElevenLabs webhook tool secret + core_event delegation verified (0 ElevenLabs API calls)")
 
     finally:
-        # Always restore sohaibstore original voice_mode cleanly
-        if store is not None and orig_mode is not None:
-            kn = knowledge_service.get_or_create_knowledge(db, store.id)
-            kn.voice_mode = orig_mode
-            db.commit()
-            from app.routers.assistant import invalidate_store_cache
-            invalidate_store_cache(store.slug)
+        # Clean up isolated temporary test store cleanly; sohaibstore voice_mode is NEVER mutated
+        try:
+            if "tmp_user" in locals() and tmp_user is not None:
+                db.delete(tmp_user)
+                db.commit()
+        except Exception:
+            db.rollback()
         db.close()
 
     print("ALL_MODULE1_BACKEND_TESTS_PASSED")
