@@ -240,6 +240,10 @@ export function useVoiceSalesman(subdomain: string, options?: UseVoiceSalesmanOp
   const scrollFallbackTimerRef = useRef<any>(null);
   const lastProductContextRef = useRef<{ name: string; price?: number; category?: string } | null>(null);
 
+  const exitManualLock = useCallback(() => {
+    manualModeRef.current = false;
+  }, []);
+
   useEffect(() => {
     langRef.current = lang;
     transportRef.current?.setLanguage(lang);
@@ -344,9 +348,31 @@ export function useVoiceSalesman(subdomain: string, options?: UseVoiceSalesmanOp
     }
   }, [options?.manualMode, enterManualLock]);
 
+  const syncedRouteReplyRef = useRef<string>(salesmanReply);
+  const syncedRouteUserRef = useRef<string>(finalTranscript);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || !subdomain || options?.isWelcomeStage) return;
+    try {
+      const savedR = (sessionStorage.getItem(`mb_last_reply_${subdomain}`) || "").trim();
+      const savedU = (sessionStorage.getItem(`mb_last_user_${subdomain}`) || "").trim();
+      if (savedR && savedR !== syncedRouteReplyRef.current) {
+        syncedRouteReplyRef.current = savedR;
+        setSalesmanReply(savedR);
+      }
+      if (savedU && savedU !== syncedRouteUserRef.current) {
+        syncedRouteUserRef.current = savedU;
+        setFinalTranscript(savedU);
+        setCurrentText(savedU);
+      }
+    } catch {}
+  }, [subdomain, options?.isWelcomeStage]);
+
   useEffect(() => {
     if (typeof window === "undefined" || !subdomain || isWelcomeStageRef.current) return;
     if (!salesmanReply || salesmanReply.includes("Aap ka naam kya hai?")) return;
+    if (salesmanReply === syncedRouteReplyRef.current) return;
+    syncedRouteReplyRef.current = salesmanReply;
     try {
       sessionStorage.setItem(`mb_last_reply_${subdomain}`, salesmanReply);
     } catch {}
@@ -354,6 +380,8 @@ export function useVoiceSalesman(subdomain: string, options?: UseVoiceSalesmanOp
 
   useEffect(() => {
     if (typeof window === "undefined" || !subdomain || isWelcomeStageRef.current || !finalTranscript) return;
+    if (finalTranscript === syncedRouteUserRef.current) return;
+    syncedRouteUserRef.current = finalTranscript;
     try {
       sessionStorage.setItem(`mb_last_user_${subdomain}`, finalTranscript);
     } catch {}
@@ -758,6 +786,7 @@ export function useVoiceSalesman(subdomain: string, options?: UseVoiceSalesmanOp
             session_id: activeSid,
             language: langRef.current,
             text_only: textOnlyModeRef.current,
+            on_checkout: typeof window !== "undefined" && Boolean(window.location?.pathname?.includes("/checkout")),
             cart_items: cartSnapshot,
             preferred_voice: preferredVoicesRef.current
               ? langRef.current === "ur-PK"
@@ -868,6 +897,16 @@ export function useVoiceSalesman(subdomain: string, options?: UseVoiceSalesmanOp
         onCorePayloadRef.current?.(res.data);
 
         setSalesmanReply(reply);
+        if (typeof window !== "undefined" && subdomain && !isWelcomeStageRef.current) {
+          try {
+            if (reply && !reply.includes("Aap ka naam kya hai?")) {
+              sessionStorage.setItem(`mb_last_reply_${subdomain}`, reply);
+            }
+            if (trimmed) {
+              sessionStorage.setItem(`mb_last_user_${subdomain}`, trimmed);
+            }
+          } catch {}
+        }
         chatHistoryRef.current.push({ role: "assistant", content: reply });
         setIsTranscribing(false);
 
@@ -914,6 +953,10 @@ export function useVoiceSalesman(subdomain: string, options?: UseVoiceSalesmanOp
                   order_summary: toolCall.order_summary || null,
                 })
               );
+            } catch {}
+          } else if (toolCall.action === "go_home") {
+            try {
+              sessionStorage.removeItem(`mb_order_draft_${subdomain}`);
             } catch {}
           }
           try {
@@ -1687,5 +1730,6 @@ export function useVoiceSalesman(subdomain: string, options?: UseVoiceSalesmanOp
     clearTranscriptState,
     markWelcomeDismissed,
     enterManualLock,
+    exitManualLock,
   };
 }

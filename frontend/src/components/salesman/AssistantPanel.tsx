@@ -33,11 +33,13 @@ export default function AssistantPanel({
   isStopped = false,
   isSending = false,
   interactionMode = "voice",
+  manualMode = false,
   actions,
   onChangeInteractionMode,
   onToggleMic,
   onSendMessage,
   onManualMode,
+  onToggleManualMode,
   onPause,
   onTogglePause,
   onResume,
@@ -63,6 +65,7 @@ export default function AssistantPanel({
   isStopped?: boolean;
   isSending?: boolean;
   interactionMode?: "voice" | "text";
+  manualMode?: boolean;
   lang: "ur-PK" | "en-US";
   selectedVoiceId: string | null;
   actions: SalesmanActionState;
@@ -78,6 +81,7 @@ export default function AssistantPanel({
   onPanelCollapse?: () => void;
   onDisableAgent: () => void;
   onManualMode: () => void;
+  onToggleManualMode?: (nextManual: boolean) => void;
   onLanguageSwitch: () => void;
   onVoicePreview: (voiceId: string) => void;
   onVoiceSelect: (voiceId: string) => void;
@@ -103,12 +107,15 @@ export default function AssistantPanel({
   useEffect(() => {
     if (typeof window === "undefined" || !storeSlug) return;
     try {
-      if (sessionStorage.getItem(`mb_panel_open_${storeSlug}`) === "1") {
+      const saved = sessionStorage.getItem(`mb_panel_open_${storeSlug}`);
+      if (saved === "1") {
         hasUserToggledRef.current = true;
         setCollapsed(false);
+      } else if (manualMode) {
+        setCollapsed(true);
       }
     } catch {}
-  }, [storeSlug]);
+  }, [storeSlug, manualMode]);
 
   const renderModeSwitch = (inPanel = false) => (
     <div
@@ -227,6 +234,41 @@ export default function AssistantPanel({
         </button>
       );
     }
+    if (manualMode) {
+      return (
+        <button
+          type="button"
+          data-testid="salesman-reactivate-icon"
+          onClick={() => {
+            hasUserToggledRef.current = true;
+            persistCollapsedState(false);
+          }}
+          aria-label={`Open ${displaySalesmanName} panel (Manual Shopping ON)`}
+          style={{
+            position: "fixed",
+            bottom: "20px",
+            right: "20px",
+            height: "44px",
+            zIndex: 10020,
+            background: primaryColor,
+            color: "#fff",
+            border: "none",
+            borderRadius: "9999px",
+            padding: "0 0.95rem",
+            fontWeight: 700,
+            fontSize: "0.8rem",
+            boxShadow: "0 6px 20px rgba(0,0,0,0.2)",
+            cursor: "pointer",
+            display: "flex",
+            alignItems: "center",
+            gap: "0.4rem",
+          }}
+        >
+          <span style={{ fontSize: "1.1rem" }}>👨‍💼</span>
+          <span>AI Salesman · Manual</span>
+        </button>
+      );
+    }
     return (
       <button
         type="button"
@@ -294,14 +336,15 @@ export default function AssistantPanel({
 
   const isCheckoutRoute =
     typeof window !== "undefined" && window.location?.pathname?.includes("/checkout");
-  const displayText =
-    isListening && !isStopped && !isPaused && partialTranscript
-      ? `Listening: "${partialTranscript}"`
-      : replyText && !replyText.toLowerCase().includes("unavailable") && replyText.length > 5
-      ? replyText
-      : isCheckoutRoute
-      ? "Aap form khud fill kar sakte hain ya apna naam, mobile aur address bata dein — main fill kar deta hoon."
-      : `Ji sir, batayein ${storeName} mein aaj kya dekhna chahenge?`;
+  const displayText = manualMode
+    ? "Manual Shopping ON — agent abhi band hai. Agent wapas chalane ke liye neeche Manual Shopping OFF karein."
+    : isListening && !isStopped && !isPaused && partialTranscript
+    ? `Listening: "${partialTranscript}"`
+    : replyText && !replyText.toLowerCase().includes("unavailable") && replyText.length > 5
+    ? replyText
+    : isCheckoutRoute
+    ? "Aap form khud fill kar sakte hain ya apna naam, email, mobile aur address bata dein — main fill kar deta hoon."
+    : `Ji sir, batayein ${storeName} mein aaj kya dekhna chahenge?`;
 
   return (
     <aside
@@ -382,7 +425,7 @@ export default function AssistantPanel({
         </button>
       </div>
 
-      {/* Voice / Text segmented mode switcher bar */}
+      {/* Voice / Text segmented mode switcher + clear Manual Shopping ON/OFF toggle */}
       <div
         style={{
           display: "flex",
@@ -398,11 +441,56 @@ export default function AssistantPanel({
           style={{
             fontSize: "0.66rem",
             fontWeight: 700,
-            color: interactionMode === "text" ? primaryColor : "#6b7280",
+            color: manualMode ? "#b45309" : interactionMode === "text" ? primaryColor : "#6b7280",
           }}
         >
-          {interactionMode === "text" ? "Text reply only" : "Voice + Text"}
+          {manualMode ? "Agent OFF" : interactionMode === "text" ? "Text reply only" : "Voice + Text"}
         </span>
+      </div>
+
+      {/* Explicit Manual Shopping ON/OFF toggle inside panel */}
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: "0.4rem",
+          marginTop: "0.35rem",
+          padding: "0.3rem 0.5rem",
+          borderRadius: "8px",
+          background: manualMode ? "#fef3c7" : "#f9fafb",
+          border: manualMode ? "1px solid #f59e0b" : "1px solid #e5e7eb",
+        }}
+      >
+        <span style={{ fontSize: "0.69rem", fontWeight: 700, color: manualMode ? "#92400e" : "#374151" }}>
+          Manual Shopping
+        </span>
+        <button
+          type="button"
+          data-testid="manual-mode-toggle"
+          aria-pressed={manualMode}
+          onClick={() => {
+            if (manualMode) {
+              onToggleManualMode?.(false);
+            } else {
+              persistCollapsedState(true);
+              if (onToggleManualMode) onToggleManualMode(true);
+              else onManualMode();
+            }
+          }}
+          style={{
+            border: "none",
+            borderRadius: "9999px",
+            padding: "0.18rem 0.65rem",
+            fontSize: "0.68rem",
+            fontWeight: 800,
+            cursor: "pointer",
+            background: manualMode ? "#d97706" : "#e5e7eb",
+            color: manualMode ? "#ffffff" : "#374151",
+          }}
+        >
+          {manualMode ? "ON · Turn Off" : "OFF"}
+        </button>
       </div>
 
       {/* Small character on desktop */}
@@ -516,6 +604,7 @@ export default function AssistantPanel({
       <form
         onSubmit={(e) => {
           e.preventDefault();
+          if (manualMode) return;
           const msg = draft.trim();
           if (!msg || !onSendMessage) return;
           setDraft("");
@@ -526,6 +615,7 @@ export default function AssistantPanel({
         <input
           ref={textInputRef}
           type="text"
+          disabled={manualMode}
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
           placeholder="Type a message..."
@@ -535,26 +625,26 @@ export default function AssistantPanel({
             minWidth: 0,
             padding: "0.4rem 0.55rem",
             borderRadius: "8px",
-            border: interactionMode === "text" ? `1.5px solid ${primaryColor}` : "1px solid #d1d5db",
+            border: interactionMode === "text" && !manualMode ? `1.5px solid ${primaryColor}` : "1px solid #d1d5db",
             fontSize: "0.74rem",
             color: "#111827",
-            background: "#ffffff",
+            background: manualMode ? "#f3f4f6" : "#ffffff",
             outline: "none",
           }}
         />
         <button
           type="submit"
-          disabled={!draft.trim()}
+          disabled={manualMode || !draft.trim()}
           aria-label="Send message"
           style={{
             padding: "0.4rem 0.7rem",
             borderRadius: "8px",
             border: "none",
-            background: !draft.trim() ? "#e5e7eb" : primaryColor,
-            color: !draft.trim() ? "#6b7280" : "#ffffff",
+            background: manualMode || !draft.trim() ? "#e5e7eb" : primaryColor,
+            color: manualMode || !draft.trim() ? "#6b7280" : "#ffffff",
             fontSize: "0.72rem",
             fontWeight: 700,
-            cursor: !draft.trim() ? "not-allowed" : "pointer",
+            cursor: manualMode || !draft.trim() ? "not-allowed" : "pointer",
             flexShrink: 0,
           }}
         >
@@ -567,34 +657,39 @@ export default function AssistantPanel({
         <button
           type="button"
           data-testid="pipeline-mic-btn"
+          disabled={manualMode}
           onClick={() => {
+            if (manualMode) return;
             if (interactionMode === "text") {
               onChangeInteractionMode?.("voice");
             } else {
               onToggleMic();
             }
           }}
-          aria-pressed={interactionMode === "voice" && isListening}
+          aria-pressed={!manualMode && interactionMode === "voice" && isListening}
           aria-label={isListening ? "Turn microphone off" : "Turn microphone on"}
           style={{
             flex: 1,
             padding: "0.42rem 0.3rem",
             borderRadius: "8px",
-            border: interactionMode === "voice" && isListening ? `1px solid ${primaryColor}` : "1px solid #d1d5db",
-            background: interactionMode === "voice" && isListening ? `${primaryColor}12` : "#f9fafb",
-            color: interactionMode === "voice" && isListening ? primaryColor : "#4b5563",
+            border: !manualMode && interactionMode === "voice" && isListening ? `1px solid ${primaryColor}` : "1px solid #d1d5db",
+            background: !manualMode && interactionMode === "voice" && isListening ? `${primaryColor}12` : "#f9fafb",
+            color: !manualMode && interactionMode === "voice" && isListening ? primaryColor : "#4b5563",
             fontSize: "0.69rem",
             fontWeight: 700,
-            cursor: "pointer",
+            cursor: manualMode ? "not-allowed" : "pointer",
+            opacity: manualMode ? 0.55 : 1,
             whiteSpace: "nowrap",
           }}
         >
-          {interactionMode === "voice" && isListening ? "🎙️ Mic On" : "🎤 Mic Off"}
+          {!manualMode && interactionMode === "voice" && isListening ? "🎙️ Mic On" : "🎤 Mic Off"}
         </button>
         <button
           type="button"
           data-testid="pipeline-pause-btn"
+          disabled={manualMode}
           onClick={() => {
+            if (manualMode) return;
             if (isStopped || isPaused) {
               onResume?.();
             } else if (onPause) {
@@ -611,7 +706,8 @@ export default function AssistantPanel({
             color: isStopped || isPaused ? "#92400e" : "#374151",
             fontSize: "0.7rem",
             fontWeight: 700,
-            cursor: "pointer",
+            cursor: manualMode ? "not-allowed" : "pointer",
+            opacity: manualMode ? 0.55 : 1,
             whiteSpace: "nowrap",
           }}
         >
@@ -620,23 +716,28 @@ export default function AssistantPanel({
         <button
           type="button"
           onClick={() => {
-            persistCollapsedState(true);
-            onManualMode();
+            if (manualMode) {
+              onToggleManualMode?.(false);
+            } else {
+              persistCollapsedState(true);
+              if (onToggleManualMode) onToggleManualMode(true);
+              else onManualMode();
+            }
           }}
           style={{
             flex: 1,
             padding: "0.42rem 0.35rem",
             borderRadius: "8px",
             border: `1px solid ${primaryColor}40`,
-            background: "transparent",
-            color: primaryColor,
+            background: manualMode ? "#fef3c7" : "transparent",
+            color: manualMode ? "#92400e" : primaryColor,
             fontSize: "0.7rem",
             fontWeight: 700,
             cursor: "pointer",
             whiteSpace: "nowrap",
           }}
         >
-          Shop Manually
+          {manualMode ? "Turn Agent ON" : "Shop Manually"}
         </button>
       </div>
     </aside>

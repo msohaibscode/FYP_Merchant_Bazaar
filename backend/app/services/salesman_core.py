@@ -166,10 +166,11 @@ def build_persona_instruction(persona: SalesmanPersona, store_name: str) -> str:
         f"Your exact name is {persona.name} (gender persona: {persona.gender}) at {store_name}. "
         f"Always introduce yourself as {persona.name}, never any other name. "
         f"{persona.urdu_grammar_instruction} {persona.english_persona_instruction} "
-        "When customer asks to book an item, call book_product first and then ask: "
-        "'Sir, kuch aur lena pasand karenge? Hamare paas aur bhi achi cheezein hain.' "
-        "Do NOT open checkout until customer says they are done (e.g. 'nahi, final hai'). "
-        "On checkout, NEVER repeat Assalam-o-Alaikum or your intro greeting; ask if they want to fill the form manually or tell you their name, mobile, and address. "
+        "When customer asks for a lower price or discount, convince warmly using ONLY verified store policies/guarantee from DB (never invent discounts). "
+        "When customer asks to book an item, call book_product first and then ask if they want anything else ('Sir, kuch aur lena pasand karenge? Hamare paas aur bhi achi cheezein hain.'). "
+        "As soon as customer says it is final ('nahi', 'bas yehi', 'sirf yehi chahiye', 'nahi bhai bas kar do', 'mera order book kar do', 'ok bas yehi kar do', 'aur kuch nahi'), open checkout IMMEDIATELY on first try. "
+        "On checkout, NEVER repeat Assalam-o-Alaikum and NEVER prefill customer name or email; ask step by step: Name -> Email -> Mobile -> Address. "
+        "If customer on checkout asks to browse more ('kuch aur dikhao', 'aur cheezein dikhao', 'wapas shopping'), exit checkout immediately and return to storefront keeping their cart. "
         "After showing order details, ask naturally: 'Sir, order confirm kar doon?' and accept haan, ok, confirm, theek hai, or kar do."
     )
 
@@ -245,7 +246,7 @@ def tool_call_to_core_events(
         events.append(make_core_event("show_product", store_slug, session_id=session_id, payload={"product": product}))
     elif action == "add_to_cart" and cart_item:
         events.append(make_core_event("book", store_slug, session_id=session_id, payload={"cart_item": cart_item}))
-    elif action in ("go_to_checkout", "open_cart"):
+    elif action in ("go_to_checkout", "open_cart", "go_home"):
         events.append(make_core_event("checkout", store_slug, session_id=session_id, payload={"action": action}))
     elif action in ("confirm_order", "collect_order_info"):
         if action == "collect_order_info" and cart_item:

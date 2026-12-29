@@ -543,17 +543,12 @@ function StorefrontContent({ slug }: { slug: string }) {
     );
   }
 
-  if (loading || !store) {
-    return (
-      <>
-        <Preloader label="Loading Storefront..." size={44} fullScreen={true} />
-        <AISalesmanExperience subdomain={slug} storeName={slug} primaryColor={primaryColor} />
-      </>
-    );
-  }
-
   return (
-    <div style={{ minHeight: "100vh", backgroundColor: "#f8faf9", fontFamily: "var(--font-geist-sans), sans-serif" }}>
+    <>
+      {loading || !store ? (
+        <Preloader label="Loading Storefront..." size={44} fullScreen={true} />
+      ) : (
+        <div style={{ minHeight: "100vh", backgroundColor: "#f8faf9", fontFamily: "var(--font-geist-sans), sans-serif" }}>
       {/* â”€â”€ Store Navigation Bar â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */}
       <header style={{
         backgroundColor: "#ffffff",
@@ -946,9 +941,11 @@ function StorefrontContent({ slug }: { slug: string }) {
         primaryColor={primaryColor}
         onAddToCartSuccess={() => setIsCartOpen(true)}
       />
+        </div>
+      )}
 
-      <AISalesmanExperience subdomain={slug} storeName={store.name} primaryColor={primaryColor} />
-    </div>
+      <AISalesmanExperience subdomain={slug} storeName={store?.name || slug} primaryColor={primaryColor} />
+    </>
   );
 }
 

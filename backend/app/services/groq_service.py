@@ -54,11 +54,10 @@ def clean_for_speech(text: str) -> str:
 
 
 def _budgets() -> Dict[str, Any]:
-    timeout_s = float(getattr(settings, "PROVIDER_TIMEOUT_SECONDS", 7.0) or 7.0)
-    retries = int(getattr(settings, "PROVIDER_RETRIES", 1) or 0)
+    timeout_s = float(getattr(settings, "PROVIDER_TIMEOUT_SECONDS", 6.0) or 6.0)
     return {
-        "timeout": min(timeout_s, 7.0),
-        "retries": min(retries, 1),
+        "timeout": min(timeout_s, 6.0),
+        "retries": 0,
     }
 
 
@@ -135,6 +134,78 @@ async def call_groq_salesman(
     return "Welcome to our store! Feel free to ask about any product or policy."
 
 
+async def generate_natural_wording(
+    system_prompt: str,
+    user_message: str,
+    directive: str,
+    fallback_reply: str,
+    history: Optional[List[Dict[str, str]]] = None,
+    language: str = "ur-PK",
+    context: Optional[Dict[str, Any]] = None,
+) -> Tuple[str, str, bool]:
+    """
+    Deterministic code intent + Groq LLM natural wording wrapper.
+    Code decides exact action/DB payload; Groq generates crisp 1-2 sentence Roman Urdu
+    or English salesman phrasing obeying `directive`. Degrades cleanly to `fallback_reply`
+    only if Groq API key is unset or provider is unavailable.
+    """
+    from app.services.urdu_script_service import roman_urdu_to_urdu_script
+
+    is_english = bool(language and "en" in language.lower())
+    api_key = (settings.GROQ_API_KEY or "").strip()
+    if not api_key:
+        fb_tts = fallback_reply if is_english else roman_urdu_to_urdu_script(fallback_reply)
+        return fallback_reply, fb_tts, False
+
+    truncated_history = (history or [])[-4:]
+    wording_system = (
+        f"{system_prompt}\n\n"
+        f"[MANDATORY RESPONSE INSTRUCTION — FOLLOW STRICTLY]\n"
+        f"{directive}\n"
+        f"Reply in 1 to 2 short, warm, natural {'English' if is_english else 'Roman Urdu'} sentences. "
+        f"Ask ONLY ONE question. Never invent prices/discounts/policies and never repeat Assalam-o-Alaikum."
+    )
+    messages: List[Dict[str, Any]] = [{"role": "system", "content": wording_system}]
+    for msg in truncated_history:
+        role = msg.get("role", "user")
+        content = msg.get("content", "")
+        if role in ("user", "assistant") and content:
+            messages.append({"role": role, "content": content})
+    messages.append({"role": "user", "content": user_message})
+
+    for model_name in get_model_pair():
+        payload = {
+            "model": model_name,
+            "messages": messages,
+            "max_tokens": 420,
+            "temperature": 0.45,
+        }
+        try:
+            response = await _post_chat(payload, api_key)
+        except provider_resilience.ProviderUnavailable as exc:
+            logger.warning(f"[GroqWording] outage model={model_name} category={exc.category}")
+            continue
+        if response is None:
+            continue
+        if response.status_code != 200:
+            logger.warning(f"[GroqWording] model={model_name} status={response.status_code}")
+            continue
+        data = response.json()
+        _record_usage(context or {}, data)
+        raw_content = ((data["choices"][0]["message"].get("content")) or "").strip()
+        if not raw_content:
+            continue
+        disp, tts_t = parse_display_and_tts(raw_content, language=language or "ur-PK")
+        clean_disp = clean_for_speech(disp)
+        if clean_disp:
+            logger.info("[GroqWording] model=%s used_llm=True reply=%s", model_name, clean_disp[:120])
+            clean_tts = clean_for_speech(tts_t) or (clean_disp if is_english else roman_urdu_to_urdu_script(clean_disp))
+            return clean_disp, clean_tts, True
+
+    fb_tts = fallback_reply if is_english else roman_urdu_to_urdu_script(fallback_reply)
+    return fallback_reply, fb_tts, False
+
+
 async def call_groq_salesman_with_tools(
     system_prompt: str,
     user_message: str,
@@ -188,7 +259,7 @@ async def call_groq_salesman_with_tools_bilingual(
             "messages": messages,
             "tools": TOOL_SCHEMAS,
             "tool_choice": "auto",
-            "max_tokens": 220,
+            "max_tokens": 450,
             "temperature": 0.3,
         }
         try:
@@ -286,7 +357,7 @@ async def _spoken_response(
         payload = {
             "model": model_name,
             "messages": messages,
-            "max_tokens": 220,
+            "max_tokens": 420,
             "temperature": 0.6,
         }
         try:

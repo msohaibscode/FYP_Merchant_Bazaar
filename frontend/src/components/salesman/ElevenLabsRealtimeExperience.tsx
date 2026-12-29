@@ -449,14 +449,14 @@ function ElevenLabsSessionInner({
     );
   }
 
-  /* ── Manual Shopping inactive pill (reactivates ONLY when customer taps) ── */
-  if (manualMode) {
+  /* ── Manual Shopping collapsed icon: opens panel ONLY (never auto-reactivates agent!) ── */
+  if (manualMode && collapsed) {
     return (
       <button
         type="button"
         data-testid="salesman-reactivate-icon"
-        onClick={reactivateFromManual}
-        aria-label="Reactivate AI Salesman"
+        onClick={() => setCollapsed(false)}
+        aria-label="Open AI Salesman panel (Manual Shopping ON)"
         style={{
           position: "fixed",
           bottom: isNarrow ? "16px" : "20px",
@@ -478,7 +478,7 @@ function ElevenLabsSessionInner({
         }}
       >
         <span style={{ fontSize: "1.1rem" }} aria-hidden="true">👨‍💼</span>
-        <span>AI Salesman</span>
+        <span>AI Salesman · Manual</span>
       </button>
     );
   }
@@ -666,28 +666,64 @@ function ElevenLabsSessionInner({
         </div>
       )}
 
+      {/* Manual Shopping ON/OFF toggle control inside ElevenLabs panel */}
+      <div
+        style={{
+          marginTop: "0.5rem",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          padding: "0.3rem 0.5rem",
+          borderRadius: "8px",
+          background: manualMode ? "#fef3c7" : "#f9fafb",
+          border: manualMode ? "1px solid #f59e0b" : "1px solid #e5e7eb",
+        }}
+      >
+        <span style={{ fontSize: "0.69rem", fontWeight: 700, color: manualMode ? "#92400e" : "#374151" }}>
+          Manual Shopping
+        </span>
+        <button
+          type="button"
+          data-testid="manual-mode-toggle"
+          aria-pressed={manualMode}
+          onClick={() => (manualMode ? reactivateFromManual() : enterManualShopping())}
+          style={{
+            border: "none",
+            borderRadius: "9999px",
+            padding: "0.18rem 0.65rem",
+            fontSize: "0.68rem",
+            fontWeight: 800,
+            cursor: "pointer",
+            background: manualMode ? "#d97706" : "#e5e7eb",
+            color: manualMode ? "#ffffff" : "#374151",
+          }}
+        >
+          {manualMode ? "ON · Turn Off" : "OFF"}
+        </button>
+      </div>
+
       {/* Primary Start Talking / Connected Controls (no pipeline Mic Off / Type a message) */}
       <div style={{ display: "flex", gap: "0.4rem", marginTop: "0.6rem" }}>
         {!isConnected ? (
           <button
             type="button"
             data-testid="elevenlabs-start-btn"
-            disabled={connecting}
+            disabled={connecting || manualMode}
             onClick={() => void startTalking()}
             style={{
               flex: 1,
               padding: "0.55rem 0.75rem",
               borderRadius: "10px",
               border: "none",
-              background: primaryColor,
+              background: manualMode ? "#9ca3af" : primaryColor,
               color: "#ffffff",
               fontSize: "0.78rem",
               fontWeight: 800,
-              cursor: connecting ? "wait" : "pointer",
-              opacity: connecting ? 0.75 : 1,
+              cursor: manualMode ? "not-allowed" : connecting ? "wait" : "pointer",
+              opacity: connecting || manualMode ? 0.75 : 1,
             }}
           >
-            {connecting ? "Connecting Voice..." : "🎙️ Start Talking"}
+            {manualMode ? "Manual Shopping ON" : connecting ? "Connecting Voice..." : "🎙️ Start Talking"}
           </button>
         ) : (
           <>

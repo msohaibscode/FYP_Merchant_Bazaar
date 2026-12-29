@@ -41,6 +41,7 @@ class SalesmanChatRequest(BaseModel):
     session_id: Optional[str] = Field(None, description="Optional conversation session ID for persistent context")
     language: Optional[str] = Field("ur-PK", description="Language preference: ur-PK or en-US")
     text_only: bool = Field(False, description="When true (Text mode), skip backend TTS synthesis completely")
+    on_checkout: bool = Field(False, description="True when customer is currently on the checkout page")
 
 
 # ── Tool Calling Schemas ───────────────────────────────────────────────────────
@@ -61,12 +62,16 @@ class ToolCallPayload(BaseModel):
         "open_product",
         "add_to_cart",
         "go_to_checkout",
+        "go_home",
         "collect_order_info",
         "confirm_order",
         "order_placed",
         "order_status",
         "get_policy",
     ]
+
+    # Optional route destination for go_home / go_to_checkout
+    url: Optional[str] = None
 
     # Populated for action == "filter_products" or "show_all_products"
     products: Optional[List[Dict[str, Any]]] = None

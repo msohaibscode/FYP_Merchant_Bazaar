@@ -43,10 +43,9 @@ function CheckoutContent({ slug }: { slug: string }) {
         setCustomerName(String(summary.customer_name));
         setVoiceFillActive(true);
       }
-      const nextEmail = summary.customer_email || "guest@merchantbazaar.com";
-      if (nextEmail && nextEmail !== syncedSummaryRef.current.email) {
-        syncedSummaryRef.current.email = String(nextEmail);
-        setCustomerEmail(String(nextEmail));
+      if (summary.customer_email && summary.customer_email !== syncedSummaryRef.current.email) {
+        syncedSummaryRef.current.email = String(summary.customer_email);
+        setCustomerEmail(String(summary.customer_email));
         setVoiceFillActive(true);
       }
       const rawPhone = String(summary.customer_phone_raw || "");
@@ -81,6 +80,19 @@ function CheckoutContent({ slug }: { slug: string }) {
 
       if (action.action === "collect_order_info" || action.action === "confirm_order") {
         applySummary(action.order_summary, action.action);
+      }
+
+      if (action.action === "go_home") {
+        try { sessionStorage.removeItem(`mb_order_draft_${slug}`); } catch {}
+        syncedSummaryRef.current = { name: "", email: "", phone: "", address: "" };
+        setCustomerName("");
+        setCustomerEmail("");
+        setCustomerPhone("");
+        setDeliveryAddress("");
+        setVoiceReviewSummary(null);
+        setVoiceFillActive(false);
+        router.push(action.url || `/storefront/${slug}`);
+        return;
       }
 
       if (action.action === "order_placed" && action.order_id) {

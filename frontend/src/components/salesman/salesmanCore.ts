@@ -545,11 +545,11 @@ export function buildCoreClientTools(core: SalesmanCoreInstance) {
       if (core.isMovementBlocked()) return blockedResponse("collect_order_info");
       const summary: Record<string, unknown> = {
         ...(customer_name ? { customer_name: String(customer_name).trim() } : {}),
+        ...(email ? { customer_email: String(email).trim() } : {}),
         ...(mobile_number ? { customer_phone_raw: String(mobile_number).trim() } : {}),
         ...(address ? { delivery_address: String(address).trim() } : {}),
-        customer_email: (email && String(email).trim()) || "guest@merchantbazaar.com",
       };
-      const field = next_field || (!customer_name ? "name" : !mobile_number ? "phone" : !address ? "address" : "review");
+      const field = next_field || (!customer_name ? "name" : !email ? "email" : !mobile_number ? "phone" : !address ? "address" : "review");
       if (field === "review") {
         core.emit("order_review", { order_summary: summary });
       }
@@ -674,6 +674,7 @@ export function emitPipelineBackendEvents(
       core.emit("book", { cart_item: tc.cart_item || {} });
       break;
     case "go_to_checkout":
+    case "go_home":
       core.emit("checkout", { action: tc.action });
       break;
     case "confirm_order":

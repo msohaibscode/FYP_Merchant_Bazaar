@@ -79,6 +79,29 @@ export function useSalesmanActions(subdomain: string): SalesmanActionState {
       orderStatus: null,
     };
 
+    // Synchronize across Next.js route transitions / <Activity> cache restores:
+    // if order collection was cancelled (go_home) or placed on another route, drop stale card.
+    if (typeof window !== "undefined" && subdomain) {
+      try {
+        const draftRaw = sessionStorage.getItem(`mb_order_draft_${subdomain}`);
+        const onCheckout = window.location.pathname.includes("/checkout");
+        if (!draftRaw) {
+          setState((prev) => (prev.orderField || prev.orderSummary ? { ...prev, orderField: null, orderSummary: null } : prev));
+        } else if (onCheckout) {
+          const parsed = JSON.parse(draftRaw);
+          if (parsed?.order_summary) {
+            setState((prev) => ({
+              ...prev,
+              recommendedProduct: null,
+              orderField: parsed.order_field ?? (prev.orderField || "name"),
+              orderSummary: parsed.order_summary,
+              orderStatus: null,
+            }));
+          }
+        }
+      } catch {}
+    }
+
     const handler = (event: Event) => {
       const action = (event as CustomEvent).detail as ActionDetail | undefined;
       if (!action?.action) return;
@@ -95,6 +118,7 @@ export function useSalesmanActions(subdomain: string): SalesmanActionState {
           break;
         }
         case "add_to_cart":
+        case "go_home":
           setState({ ...clear });
           break;
         case "collect_order_info":

@@ -330,13 +330,18 @@ const STOP_INTENT_PATTERNS: RegExp[] = [
 
 const RESUME_CUES_RE = /\b(resume|start|wapas|aao|suno|sunain|suniye|hello|hi|salesman|assistant|جی\s*سنو|واپس|شروع)\b/i;
 
+const NON_STOP_FINAL_INTENT_RE =
+  /\b(?:yehi|yahi|chahiye|order|book|checkout|itna\s+hi|final|aur\s+kuch|bas\s+kar\s*do|mera\s+order)\b/i;
+
 /**
  * Meaning-based stop detection: catches any phrasing where the customer
- * asks the agent to wait, pause, or stay quiet (not just single exact words).
+ * asks the agent to wait, pause, or stay quiet (not just single exact words),
+ * while NEVER hijacking checkout/order finalization phrases like "nahi bas yehi chahiye".
  */
 export function isSemanticStopCommand(text: string): boolean {
   const clean = (text || "").trim();
   if (!clean) return false;
+  if (NON_STOP_FINAL_INTENT_RE.test(clean)) return false;
   return STOP_INTENT_PATTERNS.some((re) => re.test(clean));
 }
 

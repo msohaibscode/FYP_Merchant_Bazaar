@@ -139,20 +139,22 @@ export default function AISalesmanExperience({
         typeof window !== "undefined" &&
         Boolean(subdomain) &&
         sessionStorage.getItem(manualModeKey(subdomain)) === "1";
-      if (isManualSaved) {
+      const isPanelOpenSaved =
+        typeof window !== "undefined" &&
+        Boolean(subdomain) &&
+        sessionStorage.getItem(`mb_panel_open_${subdomain}`) === "1";
+      if (isManualSaved && !isPanelOpenSaved) {
         return (
           <button
             type="button"
             data-testid="salesman-reactivate-icon"
             onClick={() => {
               try {
-                sessionStorage.removeItem(manualModeKey(subdomain));
                 sessionStorage.setItem(`mb_panel_open_${subdomain}`, "1");
               } catch {}
-              setInitialDecision((prev) => ({ ...prev, reason: "user_reactivate_click" }));
-              setRetryTick((n) => n + 1);
+              setInitialDecision((prev) => ({ ...prev, reason: "user_icon_click_manual" }));
             }}
-            aria-label="Reactivate AI Salesman"
+            aria-label="Open AI Salesman panel (Manual Shopping ON)"
             style={{
               position: "fixed",
               bottom: "20px",
@@ -173,7 +175,7 @@ export default function AISalesmanExperience({
             }}
           >
             <span style={{ fontSize: "1.1rem" }}>👨‍💼</span>
-            <span>AI Salesman</span>
+            <span>AI Salesman · Manual</span>
           </button>
         );
       }
@@ -581,6 +583,7 @@ function PipelineSalesmanExperience({
     try {
       sessionStorage.setItem(welcomeKey(subdomain), "1");
       sessionStorage.setItem(manualModeKey(subdomain), "1");
+      sessionStorage.setItem(`mb_panel_open_${subdomain}`, "0");
     } catch {}
     voice.enterManualLock();
     setManualMode(true);
@@ -595,6 +598,7 @@ function PipelineSalesmanExperience({
       sessionStorage.removeItem(manualModeKey(subdomain));
       sessionStorage.setItem(`mb_panel_open_${subdomain}`, "1");
     } catch {}
+    voice.exitManualLock();
     setAgentDisabled(false);
     setManualMode(false);
     setPaused(false);
@@ -659,7 +663,7 @@ function PipelineSalesmanExperience({
     );
   }
 
-  if (agentDisabled || manualMode || paused) {
+  if (agentDisabled || paused) {
     return (
       <button
         type="button"
@@ -712,6 +716,7 @@ function PipelineSalesmanExperience({
       isStopped={voice.isStopped}
       isSending={voice.isHandlingChat}
       interactionMode={interactionMode}
+      manualMode={manualMode}
       lang={voice.lang}
       selectedVoiceId={selectedVoiceId}
       actions={actions}
@@ -731,6 +736,7 @@ function PipelineSalesmanExperience({
       }}
       onPanelCollapse={() => voice.clearTranscriptState()}
       onPanelReopen={() => {
+        if (manualMode) return;
         if (interactionMode !== "text" && !voice.isListening && !voice.isSpeaking && !voice.isStopped && !voice.micManuallyOff) {
           console.log("[Voice][PanelReopen] Restarting mic after panel reopen");
           voice.startMic();
@@ -738,6 +744,10 @@ function PipelineSalesmanExperience({
       }}
       onDisableAgent={disableAgent}
       onManualMode={activateManualMode}
+      onToggleManualMode={(nextManual) => {
+        if (nextManual) activateManualMode();
+        else reactivateAgent();
+      }}
       onLanguageSwitch={() => voice.setLang(voice.lang === "ur-PK" ? "en-US" : "ur-PK")}
       onVoicePreview={previewVoice}
       onVoiceSelect={selectVoice}
