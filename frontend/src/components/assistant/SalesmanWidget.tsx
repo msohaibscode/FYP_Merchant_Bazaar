@@ -299,6 +299,14 @@ export default function SalesmanWidget({
   const [orderCollectionField, setOrderCollectionField] = useState<string | null>(null);
   // Tracks the current order summary (shown at review step).
   const [orderSummary, setOrderSummary] = useState<OrderSummaryData | null>(null);
+  // Tracks the latest authorized order status lookup result.
+  const [orderStatusData, setOrderStatusData] = useState<{
+    found: boolean;
+    order_id?: string;
+    status?: string;
+    total_amount?: number;
+    detail?: string;
+  } | null>(null);
 
   const {
     isListening,
@@ -342,6 +350,7 @@ export default function SalesmanWidget({
             setRecommendedProduct(null);
           }
           setOrderCollectionField(null);
+          setOrderStatusData(null);
           break;
         }
 
@@ -351,6 +360,7 @@ export default function SalesmanWidget({
             setRecommendedProduct(action.product as RecommendedProduct);
           }
           setOrderCollectionField(null);
+          setOrderStatusData(null);
           break;
         }
 
@@ -362,6 +372,7 @@ export default function SalesmanWidget({
             setOrderSummary(action.order_summary as OrderSummaryData);
           }
           setRecommendedProduct(null);
+          setOrderStatusData(null);
           break;
         }
 
@@ -371,6 +382,7 @@ export default function SalesmanWidget({
           if (action.order_summary) {
             setOrderSummary(action.order_summary as OrderSummaryData);
           }
+          setOrderStatusData(null);
           break;
         }
 
@@ -379,12 +391,31 @@ export default function SalesmanWidget({
           setOrderCollectionField(null);
           setRecommendedProduct(null);
           setOrderSummary(null);
+          setOrderStatusData(null);
+          break;
+        }
+
+        // Authorized order status lookup result — show a compact status card
+        case "order_status": {
+          const status = action.order_status;
+          setOrderCollectionField(null);
+          setRecommendedProduct(null);
+          setOrderSummary(null);
+          setOrderStatusData({
+            found: Boolean(status?.found),
+            order_id: status?.order_id,
+            status: status?.status,
+            total_amount:
+              typeof status?.total_amount === "number" ? status.total_amount : undefined,
+            detail: status?.detail,
+          });
           break;
         }
 
         // Add to cart — clear recommendation card (item is in cart now)
         case "add_to_cart": {
           setRecommendedProduct(null);
+          setOrderStatusData(null);
           break;
         }
 
@@ -626,6 +657,37 @@ export default function SalesmanWidget({
                 setRecommendedProduct(null);
               }}
             />
+          )}
+
+          {/* ── Order Status Card ─────────────────────────────────────── */}
+          {orderStatusData && (
+            <div style={{
+              marginTop: "0.5rem",
+              backgroundColor: "#eff6ff",
+              border: "1px solid #bfdbfe",
+              borderRadius: "10px",
+              padding: "0.6rem 0.75rem",
+              fontSize: "0.72rem",
+              color: "#1e3a8a",
+            }}>
+              <div style={{ fontWeight: 700, marginBottom: "3px" }}>🚚 Order Status</div>
+              {orderStatusData.found ? (
+                <>
+                  <div>
+                    Status: <strong>{orderStatusData.status}</strong>
+                    {orderStatusData.total_amount != null &&
+                      ` · Rs ${orderStatusData.total_amount.toLocaleString()}`}
+                  </div>
+                  {orderStatusData.order_id && (
+                    <div style={{ color: "#6b7280", fontSize: "0.66rem", marginTop: "2px", wordBreak: "break-all" }}>
+                      Ref: {orderStatusData.order_id}
+                    </div>
+                  )}
+                </>
+              ) : (
+                <div>{orderStatusData.detail || "No matching order found for this store."}</div>
+              )}
+            </div>
           )}
 
           {/* ── Order Collection Overlay ─────────────────────────────── */}

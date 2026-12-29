@@ -40,9 +40,9 @@ results = []
 def report(n, name, passed, detail=""):
     s = PASS if passed else FAIL
     results.append((n, name, s))
-    print(f"  [{'✓' if passed else '✗'} {s}] {n:02d}. {name}")
+    print(f"  [{'OK' if passed else 'X'} {s}] {n:02d}. {name}")
     if detail:
-        print(f"           → {detail}")
+        print(f"           -> {detail}")
 
 
 # ─── Shopping Context Tests ──────────────────────────────────────────────────

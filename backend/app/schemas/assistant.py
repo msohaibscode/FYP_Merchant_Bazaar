@@ -18,6 +18,8 @@ class StoreKnowledgeResponse(BaseModel):
     store_id: UUID
     salesman_name: Optional[str] = None
     salesman_gender: Optional[str] = "male"
+    voice_mode: str = "pipeline"
+    max_discount_percent: int = 0
     business_description: Optional[str] = None
     return_policy: Optional[str] = None
     sales_pitch: Optional[str] = None
@@ -38,6 +40,8 @@ class SalesmanChatRequest(BaseModel):
     history: List[ChatMessage] = Field(default_factory=list)
     session_id: Optional[str] = Field(None, description="Optional conversation session ID for persistent context")
     language: Optional[str] = Field("ur-PK", description="Language preference: ur-PK or en-US")
+    text_only: bool = Field(False, description="When true (Text mode), skip backend TTS synthesis completely")
+    on_checkout: bool = Field(False, description="True when customer is currently on the checkout page")
 
 
 # ── Tool Calling Schemas ───────────────────────────────────────────────────────
@@ -53,20 +57,30 @@ class ToolCallPayload(BaseModel):
     """
     action: Literal[
         "filter_products",
+        "highlight_product",
+        "show_all_products",
         "open_product",
         "add_to_cart",
         "go_to_checkout",
+        "go_home",
         "collect_order_info",
         "confirm_order",
         "order_placed",
+        "order_status",
         "get_policy",
     ]
 
-    # Populated for action == "filter_products"
+    # Optional route destination for go_home / go_to_checkout
+    url: Optional[str] = None
+
+    # Populated for action == "filter_products" or "show_all_products"
     products: Optional[List[Dict[str, Any]]] = None
 
-    # Populated for action == "open_product"
+    # Populated for action == "open_product" or "highlight_product"
     product: Optional[Dict[str, Any]] = None
+
+    # True only when customer explicitly asked to filter/narrow the grid
+    explicit_filter: Optional[bool] = False
 
     # Populated for action == "add_to_cart"
     # Shape mirrors CartContext.CartItem interface
@@ -84,6 +98,9 @@ class ToolCallPayload(BaseModel):
     # Populated for action == "order_placed"
     order_id: Optional[str] = None
 
+    # Populated for action == "order_status" (safe public tracking payload)
+    order_status: Optional[Dict[str, Any]] = None
+
     # Optional UI display message
     message: Optional[str] = None
 
@@ -91,7 +108,18 @@ class ToolCallPayload(BaseModel):
 class SalesmanChatResponse(BaseModel):
     reply: str
     spoken_text: str
+    tts_text: Optional[str] = None
+    voice: Optional[str] = None
     suggested_action: Optional[str] = None
     audio_url: Optional[str] = None
+    audio_urls: Optional[List[str]] = None
+    customer_name: Optional[str] = None
+    salesman_name: Optional[str] = None
     # Backward-compatible: None when AI responds with text only
     tool_call: Optional[ToolCallPayload] = None
+    core_events: Optional[List[Dict[str, Any]]] = None
+    # Module 11 observability / graceful-degradation fields (all optional)
+    correlation_id: Optional[str] = None
+    error_category: Optional[str] = None
+    degraded_mode: Optional[str] = None  # "text_only" | "capped" | None
+    metrics: Optional[Dict[str, Any]] = None

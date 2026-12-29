@@ -174,6 +174,9 @@ class STTService:
         t0 = time.time()
         last_error = ""
 
+        from app.services import provider_resilience
+        from app.services.usage_monitor import usage_monitor, PLATFORM_TENANT
+
         for model_name in [PRIMARY_MODEL, FALLBACK_MODEL]:
             files = {
                 "file": (filename, raw_audio_bytes, clean_mime),
@@ -188,11 +191,19 @@ class STTService:
 
             try:
                 async with httpx.AsyncClient(timeout=PROVIDER_TIMEOUT) as client:
-                    resp = await client.post(
-                        GROQ_STT_URL,
-                        headers=headers,
-                        files=files,
-                        data=data,
+                    resp = await provider_resilience.execute(
+                        "groq_stt",
+                        lambda: client.post(
+                            GROQ_STT_URL,
+                            headers=headers,
+                            files=files,
+                            data=data,
+                        ),
+                        retries=int(getattr(settings, "PROVIDER_RETRIES", 2) or 0),
+                        deadline_seconds=PROVIDER_TIMEOUT,
+                    )
+                    usage_monitor.record_stt(
+                        PLATFORM_TENANT, len(raw_audio_bytes)
                     )
                     latency_ms = int((time.time() - t0) * 1000)
 
@@ -219,6 +230,10 @@ class STTService:
                     else:
                         last_error = f"Model {model_name} returned HTTP {resp.status_code}: {resp.text}"
                         logger.warning(f"[STT Error] {last_error}")
+            except provider_resilience.ProviderUnavailable as exc:
+                last_error = f"Provider outage ({exc.category}) for model {model_name}."
+                logger.warning(f"[STT Outage] {last_error}")
+                break
             except Exception as exc:
                 last_error = f"Exception calling {model_name}: {str(exc)}"
                 logger.warning(f"[STT Exception] {last_error}")

@@ -230,107 +230,40 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                 </p>
                 <button
                   type="button"
-                  onClick={() => {
-                    setPublishWarning(null);
-                    router.push("/dashboard/store/customize");
-                  }}
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    gap: "0.5rem",
-                    width: "100%",
-                    padding: "0.8rem 1.25rem",
-                    borderRadius: "10px",
-                    backgroundColor: "#F5B700",
-                    color: "#111827",
-                    fontWeight: 600,
-                    fontSize: "0.9rem",
-                    border: "1px solid #E0A400",
-                    cursor: "pointer",
-                  }}
+                  onClick={() => { setPublishWarning(null); router.push("/dashboard/store/customize"); }}
+                  style={{ display:"flex", alignItems:"center", justifyContent:"center", gap:"0.5rem", width:"100%", padding:"0.8rem 1.25rem", borderRadius:"10px", backgroundColor:"#F5B700", color:"#111827", fontWeight:600, fontSize:"0.9rem", border:"1px solid #E0A400", cursor:"pointer" }}
                 >
                   <span>Customize Store Now</span>
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                    <line x1="5" y1="12" x2="19" y2="12" />
-                    <polyline points="12 5 19 12 12 19" />
-                  </svg>
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><line x1="5" y1="12" x2="19" y2="12" /><polyline points="12 5 19 12 12 19" /></svg>
                 </button>
               </>
-            ) : (
+            ) : publishWarning === "products" ? (
               <>
-                <div
-                  style={{
-                    width: "64px",
-                    height: "64px",
-                    borderRadius: "20px",
-                    backgroundColor: "#fef3c7",
-                    color: "#d97706",
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    margin: "0 auto 1.25rem auto",
-                    boxShadow: "0 4px 12px rgba(217, 119, 6, 0.15)",
-                  }}
-                >
+                <div style={{ width:"64px", height:"64px", borderRadius:"20px", backgroundColor:"#fef3c7", color:"#d97706", display:"flex", alignItems:"center", justifyContent:"center", margin:"0 auto 1.25rem auto", boxShadow:"0 4px 12px rgba(217,119,6,0.15)" }}>
                   <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
                     <path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z" />
                     <line x1="3" y1="6" x2="21" y2="6" />
                     <path d="M16 10a4 4 0 0 1-8 0" />
                   </svg>
                 </div>
-                <h3 style={{ fontSize: "1.35rem", fontWeight: 800, color: "#0f172a", marginBottom: "0.6rem", letterSpacing: "-0.02em" }}>
+                <h3 style={{ fontSize:"1.35rem", fontWeight:800, color:"#0f172a", marginBottom:"0.6rem", letterSpacing:"-0.02em" }}>
                   Add At Least One Product
                 </h3>
-                <p style={{ fontSize: "0.925rem", color: "#64748b", marginBottom: "1.75rem", lineHeight: 1.6 }}>
+                <p style={{ fontSize:"0.925rem", color:"#64748b", marginBottom:"1.75rem", lineHeight:1.6 }}>
                   A store cannot be published empty. Please add at least one product with price and stock to publish your storefront.
                 </p>
                 <button
                   type="button"
-                  onClick={() => {
-                    setPublishWarning(null);
-                    router.push("/dashboard/products/new");
-                  }}
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    gap: "0.5rem",
-                    width: "100%",
-                    padding: "0.8rem 1.25rem",
-                    borderRadius: "10px",
-                    backgroundColor: "#F5B700",
-                    color: "#111827",
-                    fontWeight: 600,
-                    fontSize: "0.9rem",
-                    border: "1px solid #E0A400",
-                    cursor: "pointer",
-                  }}
+                  onClick={() => { setPublishWarning(null); router.push("/dashboard/products/new"); }}
+                  style={{ display:"flex", alignItems:"center", justifyContent:"center", gap:"0.5rem", width:"100%", padding:"0.8rem 1.25rem", borderRadius:"10px", backgroundColor:"#F5B700", color:"#111827", fontWeight:600, fontSize:"0.9rem", border:"1px solid #E0A400", cursor:"pointer" }}
                 >
                   <span>Add Your First Product</span>
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                    <line x1="5" y1="12" x2="19" y2="12" />
-                    <polyline points="12 5 19 12 12 19" />
-                  </svg>
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><line x1="5" y1="12" x2="19" y2="12" /><polyline points="12 5 19 12 12 19" /></svg>
                 </button>
               </>
-            )}
-
-            {publishWarning === "salesman" && (
+            ) : publishWarning === "salesman" ? (
               <>
-                <div
-                  style={{
-                    width: "52px",
-                    height: "52px",
-                    borderRadius: "14px",
-                    backgroundColor: "#FEF3C7",
-                    color: "#D97706",
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    margin: "0 auto 1.15rem auto",
-                  }}
-                >
+                <div style={{ width:"52px", height:"52px", borderRadius:"14px", backgroundColor:"#FEF3C7", color:"#D97706", display:"flex", alignItems:"center", justifyContent:"center", margin:"0 auto 1.15rem auto" }}>
                   <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
                     <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z" />
                     <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
@@ -338,42 +271,22 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                     <line x1="8" y1="23" x2="16" y2="23" />
                   </svg>
                 </div>
-                <h3 style={{ fontSize: "1.25rem", fontWeight: 700, color: "#111827", marginBottom: "0.5rem", letterSpacing: "-0.02em" }}>
-                  AI Salesman name required
+                <h3 style={{ fontSize:"1.25rem", fontWeight:700, color:"#111827", marginBottom:"0.5rem", letterSpacing:"-0.02em" }}>
+                  AI Salesman ka naam rakhein
                 </h3>
-                <p style={{ fontSize: "0.9rem", color: "#4B5563", marginBottom: "1.5rem", lineHeight: 1.55 }}>
-                  Set your AI Salesman name and voice persona before publishing your storefront.
+                <p style={{ fontSize:"0.9rem", color:"#4B5563", marginBottom:"1.5rem", lineHeight:1.55 }}>
+                  Store live karne se pehle apne AI Salesman ka naam aur voice persona set karein.
                 </p>
                 <button
                   type="button"
-                  onClick={() => {
-                    setPublishWarning(null);
-                    router.push("/dashboard/store/knowledge");
-                  }}
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    gap: "0.5rem",
-                    width: "100%",
-                    padding: "0.8rem 1.25rem",
-                    borderRadius: "10px",
-                    backgroundColor: "#F5B700",
-                    color: "#111827",
-                    fontWeight: 600,
-                    fontSize: "0.9rem",
-                    border: "1px solid #E0A400",
-                    cursor: "pointer",
-                  }}
+                  onClick={() => { setPublishWarning(null); router.push("/dashboard/store/knowledge"); }}
+                  style={{ display:"flex", alignItems:"center", justifyContent:"center", gap:"0.5rem", width:"100%", padding:"0.8rem 1.25rem", borderRadius:"10px", backgroundColor:"#F5B700", color:"#111827", fontWeight:600, fontSize:"0.9rem", border:"1px solid #E0A400", cursor:"pointer" }}
                 >
-                  <span>Name Your AI Salesman</span>
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                    <line x1="5" y1="12" x2="19" y2="12" />
-                    <polyline points="12 5 19 12 12 19" />
-                  </svg>
+                  <span>AI Salesman Setup Karein</span>
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><line x1="5" y1="12" x2="19" y2="12" /><polyline points="12 5 19 12 12 19" /></svg>
                 </button>
               </>
-            )}
+            ) : null}
 
             <button
               type="button"

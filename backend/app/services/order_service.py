@@ -6,6 +6,7 @@ from sqlalchemy import select
 from fastapi import HTTPException, status
 
 from app.models.store import Store, StoreStatus
+from app.models.store_knowledge import StoreKnowledge
 from app.models.product import Product, ProductStatus
 from app.models.product_variant import ProductVariant
 from app.models.order import Order, OrderStatus
@@ -140,7 +141,14 @@ def create_public_order(db: Session, subdomain: str, data: OrderCreate) -> Order
         )
         db.add(order_item)
 
-    # 4. Set final order total and commit
+    # 4. Store-level discount limit deprecated (product-level sale pricing comes in Module 4)
+    requested_discount = float(getattr(data, "discount_percent", 0.0) or 0.0)
+    if requested_discount > 0:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Store-level discounts are disabled; fixed verified product pricing applies.",
+        )
+
     order.total_amount = calculated_total
     db.commit()
     db.refresh(order)

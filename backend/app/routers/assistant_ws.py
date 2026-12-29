@@ -17,6 +17,8 @@ from app.services.tts_service import tts_service
 from app.services.vad_service import vad_service, TurnState
 from app.services.conversation_context_service import conversation_context_service
 from app.services.addressedness_service import addressedness_service
+from app.services.voice_order_service import voice_order_service
+from app.services import knowledge_service, salesman_core
 
 logger = logging.getLogger("assistant_ws")
 router = APIRouter()
@@ -33,9 +35,11 @@ async def assistant_voice_websocket(websocket: WebSocket, store_slug: str):
 
     clean_slug = store_slug.lower().strip()
 
-    # Step 1: Validate store against database
+    # Step 1: Validate store & resolve SalesmanCore persona/mode against database
     db = SessionLocal()
     store = None
+    persona = None
+    voice_mode = "pipeline"
     try:
         store = db.scalar(
             select(Store).where(
@@ -43,6 +47,10 @@ async def assistant_voice_websocket(websocket: WebSocket, store_slug: str):
                 Store.status == StoreStatus.PUBLISHED,
             )
         )
+        if store:
+            knowledge = knowledge_service.get_or_create_knowledge(db, store.id)
+            voice_mode = salesman_core.normalize_voice_mode(getattr(knowledge, "voice_mode", None))
+            persona = salesman_core.resolve_salesman_persona(knowledge)
     finally:
         db.close()
 
@@ -54,6 +62,17 @@ async def assistant_voice_websocket(websocket: WebSocket, store_slug: str):
         await websocket.send_json(err_msg.model_dump())
         await websocket.close(code=4404, reason="Store not found or unpublished")
         return
+
+    if voice_mode == "elevenlabs":
+        err_msg = ServerMessage(
+            type=ServerMessageType.SESSION_ERROR,
+            data={"detail": "Store is configured for ElevenLabs Realtime mode, not pipeline."},
+        )
+        await websocket.send_json(err_msg.model_dump())
+        await websocket.close(code=4409, reason="Store configured for ElevenLabs mode")
+        return
+
+    default_ws_voice = persona.urdu_voice if persona else salesman_core.GENDER_PERSONA_TABLE["male"]["urdu_voice"]
 
     # Step 2: Establish isolated voice session
     session = None
@@ -520,7 +539,7 @@ async def assistant_voice_websocket(websocket: WebSocket, store_slug: str):
 
                 elif client_msg.type == ClientMessageType.TTS_REQUEST.value:
                     tts_text = (client_msg.data or {}).get("text", "").strip()
-                    tts_voice = (client_msg.data or {}).get("voice", "ur-PK-AsadNeural")
+                    tts_voice = (client_msg.data or {}).get("voice") or default_ws_voice
 
                     if not tts_text:
                         await websocket.send_json(
@@ -658,6 +677,9 @@ async def assistant_voice_websocket(websocket: WebSocket, store_slug: str):
             await tts_service.cancel_session_tts(session.session_id)
             await tts_service.clear_cancel_token(session.session_id)
             await stt_service.clear_session_buffer(session.session_id)
+            # Voice session ended: drop any in-flight order preparation state so
+            # a stale explicit-approval can never be submitted on a new session.
+            voice_order_service.cleanup_session(session.session_id)
             await voice_session_manager.remove_session(session.session_id)
         try:
             await websocket.close(code=status.WS_1000_NORMAL_CLOSURE)

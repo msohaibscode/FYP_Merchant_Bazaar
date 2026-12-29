@@ -1,10 +1,11 @@
 "use client";
 
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { CartProvider, useCart } from "@/context/CartContext";
 import api from "@/lib/api";
+import AISalesmanExperience from "@/components/salesman/AISalesmanExperience";
 
 function CheckoutContent({ slug }: { slug: string }) {
   const router = useRouter();
@@ -18,11 +19,11 @@ function CheckoutContent({ slug }: { slug: string }) {
   const [errorMsg, setErrorMsg] = useState("");
   const [storeName, setStoreName] = useState("");
   const [primaryColor, setPrimaryColor] = useState("#1a5c38");
-  // Tracks whether voice pre-fill is active (shows a subtle banner)
   const [voiceFillActive, setVoiceFillActive] = useState(false);
+  const [voiceReviewSummary, setVoiceReviewSummary] = useState<Record<string, any> | null>(null);
+  const syncedSummaryRef = useRef<{ name?: string; email?: string; phone?: string; address?: string }>({});
 
   useEffect(() => {
-    // Fetch store profile to show branding
     api.get(`/public/stores/${slug}`)
       .then((res) => {
         setStoreName(res.data.name || "Store");
@@ -33,54 +34,69 @@ function CheckoutContent({ slug }: { slug: string }) {
       .catch(() => {});
   }, [slug]);
 
-  // ── Voice Pre-Fill Bridge ────────────────────────────────────────────────
-  // Listens for salesman:action events dispatched by useVoiceSalesman.ts.
-  // Pre-fills checkout form fields with voice-collected data.
-  //
-  // Security notes:
-  //   - Only pre-fills text fields (name, email, phone, address).
-  //   - Does NOT submit the form automatically.
-  //   - Customer can manually edit any pre-filled field at any time.
-  //   - Manual edits are always preserved — voice never overwrites newer manual input.
-  //   - No authentication credentials or payment data accepted via this event.
+  // Voice & Text Order Pre-Fill Bridge via salesman:action + session draft
   useEffect(() => {
+    const applySummary = (summary: Record<string, any> | null | undefined, actionName?: string) => {
+      if (!summary) return;
+      if (summary.customer_name && summary.customer_name !== syncedSummaryRef.current.name) {
+        syncedSummaryRef.current.name = String(summary.customer_name);
+        setCustomerName(String(summary.customer_name));
+        setVoiceFillActive(true);
+      }
+      if (summary.customer_email && summary.customer_email !== syncedSummaryRef.current.email) {
+        syncedSummaryRef.current.email = String(summary.customer_email);
+        setCustomerEmail(String(summary.customer_email));
+        setVoiceFillActive(true);
+      }
+      const rawPhone = String(summary.customer_phone_raw || "");
+      if (rawPhone && rawPhone !== syncedSummaryRef.current.phone) {
+        syncedSummaryRef.current.phone = rawPhone;
+        setCustomerPhone(rawPhone);
+        setVoiceFillActive(true);
+      }
+      if (summary.delivery_address && summary.delivery_address !== syncedSummaryRef.current.address) {
+        syncedSummaryRef.current.address = String(summary.delivery_address);
+        setDeliveryAddress(String(summary.delivery_address));
+        setVoiceFillActive(true);
+      }
+      if (actionName === "confirm_order" || summary.state === "ORDER_REVIEW_READY") {
+        setVoiceReviewSummary(summary);
+      }
+    };
+
+    try {
+      const savedDraft = sessionStorage.getItem(`mb_order_draft_${slug}`);
+      if (savedDraft) {
+        const parsed = JSON.parse(savedDraft);
+        if (parsed?.order_summary) {
+          applySummary(parsed.order_summary, parsed.order_field === "review" ? "confirm_order" : "collect_order_info");
+        }
+      }
+    } catch {}
+
     const handleVoiceAction = (event: Event) => {
       const action = (event as CustomEvent).detail;
       if (!action?.action) return;
 
-      // Pre-fill order fields from voice collection summary
       if (action.action === "collect_order_info" || action.action === "confirm_order") {
-        const summary = action.order_summary;
-        if (!summary) return;
-
-        // Only pre-fill if field is currently empty (don't overwrite manual edits)
-        if (summary.customer_name && !customerName) {
-          setCustomerName(summary.customer_name);
-          setVoiceFillActive(true);
-        }
-        if (summary.customer_email && !customerEmail) {
-          setCustomerEmail(summary.customer_email);
-          setVoiceFillActive(true);
-        }
-        // Phone: use the raw stored value (not the masked display version)
-        const rawPhone = summary.customer_phone_raw || summary.customer_phone_masked || "";
-        if (rawPhone && !customerPhone) {
-          // Strip mask characters, keep digits
-          const digits = rawPhone.replace(/\*/g, "").trim();
-          if (digits.length >= 4) {
-            // Don't pre-fill masked phone — customer must type or backend has it
-            // We only pre-fill if the summary includes the raw phone
-          }
-          setVoiceFillActive(true);
-        }
-        if (summary.delivery_address && !deliveryAddress) {
-          setDeliveryAddress(summary.delivery_address);
-          setVoiceFillActive(true);
-        }
+        applySummary(action.order_summary, action.action);
       }
 
-      // order_placed: order was submitted by voice — navigate to confirmation
+      if (action.action === "go_home") {
+        try { sessionStorage.removeItem(`mb_order_draft_${slug}`); } catch {}
+        syncedSummaryRef.current = { name: "", email: "", phone: "", address: "" };
+        setCustomerName("");
+        setCustomerEmail("");
+        setCustomerPhone("");
+        setDeliveryAddress("");
+        setVoiceReviewSummary(null);
+        setVoiceFillActive(false);
+        router.push(action.url || `/storefront/${slug}`);
+        return;
+      }
+
       if (action.action === "order_placed" && action.order_id) {
+        try { sessionStorage.removeItem(`mb_order_draft_${slug}`); } catch {}
         clearCart();
         router.push(`/storefront/${slug}/order-confirmed?orderId=${action.order_id}`);
       }
@@ -88,8 +104,7 @@ function CheckoutContent({ slug }: { slug: string }) {
 
     window.addEventListener("salesman:action", handleVoiceAction);
     return () => window.removeEventListener("salesman:action", handleVoiceAction);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [slug, customerName, customerEmail, customerPhone, deliveryAddress]);
+  }, [slug, clearCart, router]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -115,6 +130,7 @@ function CheckoutContent({ slug }: { slug: string }) {
       };
 
       const res = await api.post(`/public/stores/${slug}/orders`, payload);
+      try { sessionStorage.removeItem(`mb_order_draft_${slug}`); } catch {}
       clearCart();
       router.push(`/storefront/${slug}/order-confirmed?orderId=${res.data.id}`);
     } catch (err: any) {
@@ -174,7 +190,7 @@ function CheckoutContent({ slug }: { slug: string }) {
           </div>
         )}
 
-        {/* Voice Pre-Fill Notice — shown when AI has filled any field */}
+        {/* Voice/Text Pre-Fill Notice */}
         {voiceFillActive && (
           <div style={{
             background: "#f0fdf4",
@@ -189,10 +205,9 @@ function CheckoutContent({ slug }: { slug: string }) {
             alignItems: "center",
             gap: "8px",
           }}>
-            <span>🎙️</span>
+            <span>✓</span>
             <span>
-              AI Salesman has pre-filled some fields from your voice conversation.
-              Please review and edit any details before placing your order.
+              Aap ki delivery details fill ho gayi hain — check kar ke Place Order dabayein ya chat mein batayein.
             </span>
           </div>
         )}
@@ -215,6 +230,7 @@ function CheckoutContent({ slug }: { slug: string }) {
               </label>
               <input
                 type="text"
+                name="customerName"
                 required
                 placeholder="e.g. Ali Ahmed"
                 value={customerName}
@@ -229,6 +245,7 @@ function CheckoutContent({ slug }: { slug: string }) {
               </label>
               <input
                 type="email"
+                name="customerEmail"
                 required
                 placeholder="ali@example.com"
                 value={customerEmail}
@@ -243,6 +260,7 @@ function CheckoutContent({ slug }: { slug: string }) {
               </label>
               <input
                 type="tel"
+                name="customerPhone"
                 required
                 placeholder="e.g. +92 300 1234567"
                 value={customerPhone}
@@ -256,6 +274,7 @@ function CheckoutContent({ slug }: { slug: string }) {
                 Complete Delivery Address *
               </label>
               <textarea
+                name="deliveryAddress"
                 required
                 rows={3}
                 placeholder="Street address, apartment/house number, city, postal code..."
@@ -284,6 +303,31 @@ function CheckoutContent({ slug }: { slug: string }) {
                 <div style={{ fontSize: "0.775rem", color: "#4b5563" }}>Pay with cash when your package is delivered to your doorstep.</div>
               </div>
             </div>
+
+            {voiceReviewSummary && (
+              <div
+                data-testid="checkout-review-summary"
+                style={{
+                  marginBottom: "1rem",
+                  padding: "0.75rem 0.9rem",
+                  borderRadius: "10px",
+                  background: "#fefce8",
+                  border: "1px solid #fde68a",
+                  fontSize: "0.82rem",
+                  color: "#854d0e",
+                }}
+              >
+                <div style={{ fontWeight: 800, marginBottom: "0.25rem" }}>Sir, apna order ek dafa check kar lein</div>
+                <div>
+                  {voiceReviewSummary.customer_name || customerName} ·{" "}
+                  {voiceReviewSummary.customer_phone_raw || customerPhone} ·{" "}
+                  {voiceReviewSummary.delivery_address || deliveryAddress}
+                </div>
+                <div style={{ fontWeight: 800, marginTop: "0.25rem" }}>
+                  Total: PKR {Number(voiceReviewSummary.total_amount ?? totalAmount).toLocaleString()} (COD)
+                </div>
+              </div>
+            )}
 
             <button
               type="submit"
@@ -379,6 +423,8 @@ function CheckoutContent({ slug }: { slug: string }) {
           </div>
         </div>
       </main>
+      {/* AI Salesman stays available on checkout on top of form for Voice/Text assisted form filling */}
+      <AISalesmanExperience subdomain={slug} storeName={storeName || slug} primaryColor={primaryColor} />
     </div>
   );
 }

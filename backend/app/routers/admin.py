@@ -1,5 +1,5 @@
 from datetime import datetime, timedelta
-from typing import List, Optional
+from typing import List, Literal, Optional
 from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session, joinedload
@@ -9,11 +9,14 @@ from pydantic import BaseModel
 from app.database import get_db
 from app.models.user import User
 from app.models.store import Store, StoreStatus
+from app.models.store_knowledge import StoreKnowledge
 from app.models.product import Product
 from app.models.order import Order, OrderStatus
 from app.dependencies.auth import get_current_admin
 from app.config import settings
 from app.services.email_service import send_account_status_email
+from app.services import knowledge_service, salesman_core
+from app.routers.assistant import invalidate_store_cache
 
 router = APIRouter()
 
@@ -23,6 +26,7 @@ class AdminStoreResponse(BaseModel):
     name: str
     slug: str
     status: str
+    voice_mode: str = "pipeline"
     seller_name: str
     seller_email: str
     products_count: int
@@ -44,6 +48,10 @@ class AdminUserResponse(BaseModel):
 
 class StoreStatusUpdate(BaseModel):
     status: str
+
+
+class StoreVoiceModeUpdate(BaseModel):
+    voice_mode: Literal["pipeline", "elevenlabs"]
 
 
 class UserStatusUpdate(BaseModel):
@@ -99,12 +107,14 @@ def get_all_stores(
                 Order.status != OrderStatus.CANCELLED,
             )
         ) or 0
+        kn_mode = db.scalar(select(StoreKnowledge.voice_mode).where(StoreKnowledge.store_id == s.id))
         result.append(
             AdminStoreResponse(
                 id=s.id,
                 name=s.name,
                 slug=s.slug,
                 status=s.status.value if hasattr(s.status, "value") else str(s.status),
+                voice_mode=salesman_core.normalize_voice_mode(kn_mode),
                 seller_name=s.seller.name if s.seller else "Unknown",
                 seller_email=s.seller.email if s.seller else "Unknown",
                 products_count=prod_count,
@@ -136,6 +146,30 @@ def update_store_status(
     db.commit()
     db.refresh(store)
     return {"message": "Store status updated", "status": store.status.value}
+
+
+@router.put("/stores/{store_id}/voice-mode", summary="Update Store Voice Engine Mode (Super Admin Only)")
+def update_store_voice_mode(
+    store_id: UUID,
+    data: StoreVoiceModeUpdate,
+    admin: dict = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    """Assigns 'pipeline' or 'elevenlabs' voice engine mode for a specific store."""
+    store = db.scalar(select(Store).where(Store.id == store_id))
+    if not store:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Store not found")
+
+    knowledge = knowledge_service.get_or_create_knowledge(db, store.id)
+    knowledge.voice_mode = salesman_core.normalize_voice_mode(data.voice_mode)
+    db.commit()
+    db.refresh(knowledge)
+    invalidate_store_cache(store.slug)
+    return {
+        "message": f"Voice mode updated to {knowledge.voice_mode}",
+        "store_slug": store.slug,
+        "voice_mode": knowledge.voice_mode,
+    }
 
 
 @router.get("/users", response_model=List[AdminUserResponse], summary="List All Platform Users")

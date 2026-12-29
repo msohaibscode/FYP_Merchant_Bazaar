@@ -164,8 +164,8 @@ export default function StoreKnowledgePage() {
                   backgroundColor: "#ffffff",
                 }}
               >
-                <option value="male">Male (Asad - Urdu / Guy - English)</option>
-                <option value="female">Female (Uzma - Urdu / Jenny - English)</option>
+                <option value="male">Male (Asad - Urdu / Andrew - English)</option>
+                <option value="female">Female (Uzma - Urdu / Ava - English)</option>
               </select>
             </div>
           </div>

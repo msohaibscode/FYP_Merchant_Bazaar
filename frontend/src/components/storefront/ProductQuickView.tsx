@@ -42,6 +42,7 @@ export default function ProductQuickView({
   const { addItem } = useCart();
   const [selectedVariant, setSelectedVariant] = useState<Variant | null>(null);
   const [quantity, setQuantity] = useState(1);
+  const [imgFailed, setImgFailed] = useState(false);
 
   if (!product) return null;
 
@@ -50,8 +51,12 @@ export default function ProductQuickView({
     ? (typeof selectedVariant.extra_price === "string" ? parseFloat(selectedVariant.extra_price) : selectedVariant.extra_price)
     : 0;
   const finalPrice = basePrice + extraPrice;
+  const isOutOfStock =
+    Number(product.stock_quantity ?? 0) <= 0 ||
+    (selectedVariant != null && Number(selectedVariant.stock_qty ?? 0) <= 0);
 
   const handleAddToCart = () => {
+    if (isOutOfStock) return;
     addItem({
       product_id: product.id,
       product_name: product.name,
@@ -69,7 +74,7 @@ export default function ProductQuickView({
   };
 
   return (
-    <div style={{ position: "fixed", inset: 0, zIndex: 9998, display: "flex", alignItems: "center", justifyContent: "center", padding: "1rem" }}>
+    <div style={{ position: "fixed", inset: 0, zIndex: 9992, display: "flex", alignItems: "center", justifyContent: "center", padding: "1rem" }}>
       {/* Backdrop */}
       <div
         onClick={onClose}
@@ -90,7 +95,7 @@ export default function ProductQuickView({
         maxWidth: "600px",
         maxHeight: "90vh",
         overflowY: "auto",
-        zIndex: 9999,
+        zIndex: 9993,
         padding: "2rem",
         boxShadow: "0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 10px 10px -5px rgba(0, 0, 0, 0.04)"
       }}>
@@ -124,18 +129,31 @@ export default function ProductQuickView({
             minHeight: "240px",
             border: "1px solid #f3f4f6"
           }}>
-            {product.images?.[0]?.image_url ? (
+            {product.images?.[0]?.image_url && !imgFailed ? (
               <img
                 src={product.images[0].image_url}
                 alt={product.name}
+                onError={() => setImgFailed(true)}
                 style={{ width: "100%", height: "100%", objectFit: "cover" }}
               />
             ) : (
-              <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="#9ca3af" strokeWidth="1.5">
-                <rect x="3" y="3" width="18" height="18" rx="2" />
-                <circle cx="8.5" cy="8.5" r="1.5" />
-                <polyline points="21 15 16 10 5 21" />
-              </svg>
+              <div
+                aria-label={`${product.name} placeholder`}
+                style={{
+                  width: "84px",
+                  height: "84px",
+                  borderRadius: "9999px",
+                  backgroundColor: `${primaryColor}18`,
+                  color: primaryColor,
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  fontSize: "2rem",
+                  fontWeight: 800,
+                }}
+              >
+                {(product.name || "P").trim().charAt(0).toUpperCase()}
+              </div>
             )}
           </div>
 
@@ -213,21 +231,24 @@ export default function ProductQuickView({
 
             {/* Add to Cart Button */}
             <button
+              disabled={isOutOfStock}
               onClick={handleAddToCart}
               style={{
                 width: "100%",
                 padding: "0.8rem",
                 borderRadius: "8px",
-                backgroundColor: primaryColor,
-                color: "#ffffff",
+                backgroundColor: isOutOfStock ? "#e5e7eb" : primaryColor,
+                color: isOutOfStock ? "#6b7280" : "#ffffff",
                 fontWeight: 700,
                 fontSize: "1rem",
                 border: "none",
-                cursor: "pointer",
-                boxShadow: "0 2px 4px rgba(0,0,0,0.1)"
+                cursor: isOutOfStock ? "not-allowed" : "pointer",
+                boxShadow: isOutOfStock ? "none" : "0 2px 4px rgba(0,0,0,0.1)"
               }}
             >
-              Add to Cart &bull; PKR {(finalPrice * quantity).toLocaleString()}
+              {isOutOfStock
+                ? "Out of Stock"
+                : `Add to Cart \u2022 PKR ${(finalPrice * quantity).toLocaleString()}`}
             </button>
           </div>
         </div>

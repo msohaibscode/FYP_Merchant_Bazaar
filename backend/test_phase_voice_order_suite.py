@@ -25,10 +25,10 @@ results = []
 def report(test_num: int, name: str, passed: bool, detail: str = ""):
     status = PASS if passed else FAIL
     results.append((test_num, name, status))
-    marker = "✓" if passed else "✗"
+    marker = "OK" if passed else "X"
     print(f"  [{marker} {status}] {test_num:02d}. {name}")
     if detail:
-        print(f"           → {detail}")
+        print(f"           -> {detail}")
 
 
 def make_service() -> VoiceOrderService:
@@ -75,7 +75,7 @@ def run_all_tests():
         and session.state == OrderCollectionState.COLLECTING_EMAIL
         and session.customer_name == "Ali Ahmed"
     )
-    report(2, "record_field name → transitions to COLLECTING_EMAIL", passed, str(res))
+    report(2, "record_field name -> transitions to COLLECTING_EMAIL", passed, str(res))
 
     # ── Test 3: collect email field transitions to COLLECTING_PHONE ───────
     svc = make_service()
@@ -89,7 +89,7 @@ def run_all_tests():
         and session.state == OrderCollectionState.COLLECTING_PHONE
         and session.customer_email == "ali@example.com"
     )
-    report(3, "record_field email → transitions to COLLECTING_PHONE", passed)
+    report(3, "record_field email -> transitions to COLLECTING_PHONE", passed)
 
     # ── Test 4: collect phone field transitions to COLLECTING_ADDRESS ─────
     svc = make_service()
@@ -103,10 +103,10 @@ def run_all_tests():
         res.get("valid") is True
         and session.state == OrderCollectionState.COLLECTING_ADDRESS
     )
-    report(4, "record_field phone → transitions to COLLECTING_ADDRESS", passed,
+    report(4, "record_field phone -> transitions to COLLECTING_ADDRESS", passed,
            f"stored_phone={session.customer_phone}")
 
-    # ── Test 5: collect address transitions to CONFIRMING ─────────────────
+    # ── Test 5: collect address transitions to ORDER_REVIEW_READY ────────
     svc = make_service()
     sid = "sess-05"
     svc.start_collection(sid, store_id, store_slug, sample_cart())
@@ -117,12 +117,12 @@ def run_all_tests():
     session = svc.get_session(sid)
     passed = (
         res.get("valid") is True
-        and session.state == OrderCollectionState.CONFIRMING
+        and session.state == OrderCollectionState.ORDER_REVIEW_READY
         and "order_summary" in res
     )
-    report(5, "record_field address → transitions to CONFIRMING with summary", passed)
+    report(5, "record_field address -> transitions to ORDER_REVIEW_READY with summary", passed)
 
-    # ── Test 6: CONFIRMING state → record_field returns ready_to_submit ───
+    # ── Test 6: ORDER_REVIEW_READY: ambiguous reply blocked, explicit ok ──
     svc = make_service()
     sid = "sess-06"
     svc.start_collection(sid, store_id, store_slug, sample_cart())
@@ -130,9 +130,15 @@ def run_all_tests():
     svc.record_field(sid, "ali@example.com")
     svc.record_field(sid, "03001234567")
     svc.record_field(sid, "House 5 DHA Lahore")
+    res_ambiguous = svc.record_field(sid, "okay")
     res = svc.record_field(sid, "haan confirm karo")
-    passed = res.get("valid") is True and res.get("ready_to_submit") is True
-    report(6, "CONFIRMING state: record_field returns ready_to_submit=True", passed, str(res))
+    session = svc.get_session(sid)
+    passed = (
+        res_ambiguous.get("ready_to_submit") is False
+        and res.get("ready_to_submit") is True
+        and session.state == OrderCollectionState.AWAITING_EXPLICIT_APPROVAL
+    )
+    report(6, "ORDER_REVIEW_READY: ambiguous blocked; explicit approval advances gate", passed, str(res))
 
     # ── Test 7: get_summary returns all 4 fields ──────────────────────────
     svc = make_service()
@@ -176,7 +182,7 @@ def run_all_tests():
         and "retry_prompt" in res_bad
         and res_good.get("valid") is True
     )
-    report(9, "invalid email → validation fails → valid email → succeeds", passed,
+    report(9, "invalid email fails, valid email succeeds", passed,
            f"bad={res_bad.get('error')}")
 
     # ── Test 10: invalid phone validation ─────────────────────────────────
@@ -192,7 +198,7 @@ def run_all_tests():
         and "retry_prompt" in res_bad
         and res_good.get("valid") is True
     )
-    report(10, "invalid phone (too short) → fails → valid phone → succeeds", passed,
+    report(10, "invalid phone fails, valid phone succeeds", passed,
            f"bad={res_bad.get('error')}")
 
     # ── Test 11: idempotency — SUBMITTED session returns existing order_id ─

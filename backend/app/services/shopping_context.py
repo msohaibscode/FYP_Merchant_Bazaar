@@ -36,6 +36,7 @@ class ShoppingRequirements:
     # ── Category & keyword ──────────────────────────────────────────────────
     category: Optional[str] = None
     category_explicit: bool = False
+    category_lock: Optional[str] = None
 
     keyword: Optional[str] = None
     keyword_explicit: bool = False
@@ -79,6 +80,7 @@ class ShoppingRequirements:
     selected_variant_id: Optional[str] = None
 
     # ── Conversation tracking ──────────────────────────────────────────────
+    awaiting_more_or_checkout: bool = False
     questions_asked: List[str] = field(default_factory=list)
     preference_change_count: int = 0
     last_updated_at: float = field(default_factory=time.time)
@@ -112,6 +114,11 @@ def serialize_for_prompt(req: ShoppingRequirements) -> str:
     """
     parts = []
 
+    if req.category_lock:
+        parts.append(
+            f"LOCKED CATEGORY: '{req.category_lock}' — ONLY recommend/show items in '{req.category_lock}' "
+            f"(on 'aur dikhao' / follow-ups, pick another '{req.category_lock}', NEVER another category)."
+        )
     if req.category:
         parts.append(f"Category: {req.category}")
     if req.keyword:
@@ -136,14 +143,19 @@ def serialize_for_prompt(req: ShoppingRequirements) -> str:
         parts.append(f"Min price: Rs {req.min_price:.0f}")
     if req.rejected_product_ids:
         parts.append(f"Customer rejected {len(req.rejected_product_ids)} product(s) — do not re-recommend them")
+    if req.discussed_product_ids:
+        parts.append(
+            "Already shown product IDs (on 'aur dikhao' / 'doosri dikhao' / 'next', skip these and show a DIFFERENT product): "
+            + ", ".join(pid[:8] for pid in req.discussed_product_ids[-8:])
+        )
     if req.last_search_product_ids:
         ids_preview = req.last_search_product_ids[:5]
         parts.append(
-            "Last shown products (1-indexed): "
+            "Last search result IDs (1-indexed): "
             + ", ".join(f"#{i + 1}={pid[:8]}" for i, pid in enumerate(ids_preview))
         )
     if req.selected_product_id:
-        parts.append(f"Selected product: {req.selected_product_id[:8]}")
+        parts.append(f"Currently highlighted/selected product ID: {req.selected_product_id[:8]}")
 
     if not parts:
         return ""
@@ -173,7 +185,7 @@ def update_requirements(
         updated.color_explicit = True
         updated.color_flexible = updates.get("color_flexible", False)
         if old and old != updated.color:
-            changes.append(f"Color: {old} → {updated.color}")
+            changes.append(f"Color: {old} -> {updated.color}")
             updated.last_search_product_ids = []  # Stale
 
     # Keyword change
@@ -182,8 +194,16 @@ def update_requirements(
         updated.keyword = updates["keyword"]
         updated.keyword_explicit = True
         if old != updated.keyword:
-            changes.append(f"Keyword: {old} → {updated.keyword}")
+            changes.append(f"Keyword: {old} -> {updated.keyword}")
             updated.last_search_product_ids = []
+
+    # Category lock (unlock on explicit request)
+    if updates.get("unlock_category"):
+        updated.category_lock = None
+        updated.category = None
+        updated.last_search_product_ids = []
+    if "category_lock" in updates and updates["category_lock"]:
+        updated.category_lock = str(updates["category_lock"])
 
     # Category change
     if "category" in updates:
@@ -191,7 +211,7 @@ def update_requirements(
         updated.category = updates["category"]
         updated.category_explicit = True
         if old != updated.category:
-            changes.append(f"Category: {old} → {updated.category}")
+            changes.append(f"Category: {old} -> {updated.category}")
             updated.last_search_product_ids = []
 
     # Budget change
@@ -201,7 +221,7 @@ def update_requirements(
         updated.price_is_strict = updates.get("price_is_strict", True)
         updated.budget_explicit = True
         if old != updated.max_price:
-            changes.append(f"Budget: {old} → Rs {updated.max_price:.0f}")
+            changes.append(f"Budget: {old} -> Rs {updated.max_price:.0f}")
             updated.last_search_product_ids = []
 
     if "min_price" in updates:
@@ -214,7 +234,7 @@ def update_requirements(
         updated.size = updates["size"]
         updated.size_explicit = True
         if old != updated.size:
-            changes.append(f"Size: {old} → {updated.size}")
+            changes.append(f"Size: {old} -> {updated.size}")
 
     # Material change
     if "material" in updates:
@@ -261,6 +281,8 @@ def update_requirements(
     # Active intent
     if "active_intent" in updates:
         updated.active_intent = updates["active_intent"]
+    if "awaiting_more_or_checkout" in updates:
+        updated.awaiting_more_or_checkout = bool(updates["awaiting_more_or_checkout"])
 
     updated.preference_change_count += len(changes)
     updated.last_updated_at = time.time()

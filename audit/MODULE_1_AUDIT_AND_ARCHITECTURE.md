@@ -1,0 +1,22 @@
+# Module 1 Audit Map & Shared SalesmanCore Architecture
+
+## 1. Pre-Module-1 Duplication Audit
+
+| Concern | Legacy Pipeline Path (`Groq / STT / Edge-TTS`) | ElevenLabs Realtime Path (`ConvAI WS + Server Tools`) | Duplication / Bug Identified |
+|---|---|---|---|
+| **Voice Mode Ownership** | `store_knowledge.voice_mode`, mutated by Store Admin (`POST /assistant/knowledge` & `/dashboard/store/knowledge`) | Same field; `AISalesmanExperience` silently fell back to `"pipeline"` on config fetch failure | Store Admin controlled platform billing/engine mode; frontend silently degraded instead of strictly honoring configured mode |
+| **Gender, Name & Voice Mapping** | `assistant.py` & `knowledge_service.py` defaulted name to `"Asad"`, `tts_service.py` used `ur-IN-SalmanNeural` / `ur-IN-GulNeural`, `knowledge_service` ignored `salesman_gender`, `useVoiceSalesman.ts` used `ur-PK-AsadNeural` / `ur-PK-UzmaNeural`, `assistant_ws.py` hardcoded fallback `"ur-PK-AsadNeural"` | `elevenlabs.py`, `AISalesmanExperience.tsx`, `ElevenLabsRealtimeExperience.tsx` defaulted name to `"Ahamd"`, omitted `salesman_gender` & persona verbs from ElevenLabs `dynamic_variables` | **Asad / Ahmad / Salman mismatch**: configured persona name & gender did not reliably control greeting persona verbs or active TTS voice across adapters |
+| **Session State & Lifecycle** | `conversation_context_service.py` + `useVoiceSalesman.ts` + `AISalesmanExperience.tsx` (`WELCOME`/`SHOPPING`, pause, stop, manual_mode) | Local state inside `ElevenLabsRealtimeExperience.tsx` (`pausedRef`, `lockedCategory`, `transcriptLines`) without shared `manual_mode`, `name_captured`, `book`, `order_review`, `order_placed` events | State transitions and welcome/name/pause/manual-mode logic lived separately in each UI |
+| **Intents & Tool Execution** | `assistant_tools.py` (`search_products`, `get_product`, `get_store_policy`, `add_to_cart_validate`, `confirm_order`) + category inference in `assistant.py` | `elevenlabs.py` (`_exec_search_products`, `_exec_get_product`, `_exec_get_store_policy`, `_exec_book_product`, `_exec_place_order`, `_ELEVENLABS_SESSION_CARTS`) | Duplicated product search, category inference, cart price verification, and order creation wrappers |
+| **Frontend Client Tools & Screen Actions** | `useVoiceSalesman.ts` + `useSalesmanActions.ts` -> `salesman:action` (`filter_products`, `highlight_product`, `add_to_cart`, `collect_order_info`, `confirm_order`, `order_placed`) | `elevenlabsClientTools.ts` had its own `CATEGORY_KEYWORDS` / `inferCategoryFromProductName` and dispatched raw `salesman:action` events directly | Two separate client action bridges; ElevenLabs lacked shared event log, `book_product`, `order_review`, `order_placed`, `manual_mode`, `name_captured` |
+
+## 2. Target Architecture: One Shared Core, Two Voice Adapters
+
+- **Backend `SalesmanCore` (`backend/app/services/salesman_core.py`)**:
+  - Single event contract (`greeting`, `name_captured`, `show_product`, `show_category`, `book`, `checkout`, `pause`, `resume`, `manual_mode`, `order_review`, `order_placed`).
+  - Single `resolve_salesman_persona()` mapping `male` / `female` + configured `salesman_name` to Urdu/English grammar persona + matched voices (`ur-PK-AsadNeural` / `en-US-AndrewNeural` for male; `ur-PK-UzmaNeural` / `en-US-AvaNeural` for female; optional `ELEVENLABS_MALE_VOICE_ID` / `ELEVENLABS_FEMALE_VOICE_ID` for ElevenLabs).
+  - Single shared tool execution layer (`core_search_products`, `core_get_product`, `core_get_store_policy`, `core_book_product`, `core_place_order`) used by both Groq pipeline (`assistant.py` / `assistant_tools.py`) and ElevenLabs (`elevenlabs.py`).
+  - Super Admin-only `voice_mode` governance (`PUT /api/admin/stores/{store_id}/voice-mode`); Store Admin cannot read/write `voice_mode`. Strict enforcement (HTTP 409 on pipeline chat/welcome if store is in `elevenlabs` mode; HTTP 400 on ElevenLabs `signed_url` if store is in `pipeline` mode).
+- **Frontend `SalesmanCore` (`frontend/src/components/salesman/salesmanCore.ts`)**:
+  - Single shared event dispatcher (`dispatchCoreEvent`), unified `SalesmanCoreState`, shared category inference (`inferCategoryFromProductName`), and shared `buildCoreClientTools()`.
+  - `PipelineSalesmanExperience` (Groq/STT/Edge-TTS adapter) and `ElevenLabsRealtimeExperience` (ElevenLabs Realtime adapter) emit and consume the same 11 `SalesmanCore` events and route screen actions through `SalesmanCore`.
