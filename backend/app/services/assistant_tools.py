@@ -1314,7 +1314,7 @@ def resolve_named_product_in_message(
         return None
 
     # Do not lock onto single named product if user explicitly compares or asks for all
-    if _re.search(r"\b(?:compare|vs|versus|saari\s+cheezein|sab\s+products|show\s+all|aur\s+watches|aur\s+dikhao|doosri|next)\b", msg):
+    if _re.search(r"\b(?:compare|vs|versus|saari\s+cheezein|sab\s+products|show\s+all|aur\s+watches|aur\s+dikhao|koi\s+aur|doosri|next)\b", msg):
         return None
 
     catalog: List[Dict[str, Any]] = []
@@ -1551,10 +1551,11 @@ def book_current_product(
     language: str = "ur-PK",
 ) -> Dict[str, Any]:
     """
-    Immediate server-validated booking path ('ye book kar do', 'ye wala le loon ga', 'order kar do'):
+    Immediate server-validated booking path ('ye book kar do', 'book kar do', 'order kar do'):
       1. Resolves target_product_id against store_id in DB.
       2. Checks stock > 0 and validates price authoritatively via add_to_cart_validate.
-      3. Initializes voice order collection (name -> mobile -> address) skipping email stall.
+      3. Adds to cart ONLY (does NOT jump to checkout yet) and asks if customer
+         wants anything else before finalizing checkout.
     """
     is_english = bool(language and "en" in language.lower())
     if not target_product_id:
@@ -1588,33 +1589,28 @@ def book_current_product(
         )
         return {"success": False, "reason": "unavailable", "reply": msg}
 
-    order_init = voice_order_service.start_collection(
-        session_id=session_id,
-        store_id=store_id,
-        store_slug=store_slug,
-        cart_items=[cart_item],
-        language=language,
-        skip_email=True,
-    )
-    if order_init.get("already_placed"):
-        msg = (
-            f"Your order ({order_init.get('order_id')}) is already placed!"
-            if is_english
-            else f"Sir aap ka order pehle hi place ho chuka hai (ID: {order_init.get('order_id')})."
-        )
-        return {"success": True, "already_placed": True, "order_id": order_init.get("order_id"), "reply": msg}
+    from app.services import salesman_core
+    cart_key = (store_slug, session_id or "default")
+    cart = salesman_core._SHARED_SESSION_CARTS.setdefault(cart_key, [])
+    existing = next((it for it in cart if it.get("product_id") == cart_item.get("product_id")), None)
+    if existing:
+        existing["quantity"] = int(existing.get("quantity", 1)) + int(cart_item.get("quantity", 1))
+        existing["price"] = cart_item["price"]
+    else:
+        cart.append(dict(cart_item))
 
     price_val = int(round(float(cart_item.get("price", 0))))
     pname = cart_item.get("product_name", "item")
     reply = (
-        f"Great choice sir! I've added {pname} (Rs {price_val}) to your cart. May I have your full name for delivery?"
+        f"I have added {pname} (Rs {price_val}) to your cart, sir. Would you like to see anything else? We have many more great items."
         if is_english
-        else f"Ji bilkul sir! Maine {pname} aap ke cart mein add kar di hai, price Rs {price_val}. Order ke liye apna poora naam bata dein?"
+        else f"Ji sir, maine {pname} (Rs {price_val}) cart mein add kar di hai. Sir, kuch aur lena pasand karenge? Hamare paas aur bhi achi cheezein hain."
     )
+    prod_dict = get_product(store_id=store_id, db=db, product_id=str(target_product_id))
     return {
         "success": True,
         "cart_item": cart_item,
-        "order_field": "name",
+        "product": prod_dict,
         "reply": reply,
     }
 

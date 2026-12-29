@@ -95,13 +95,41 @@ function ElevenLabsSessionInner({
   const [connecting, setConnecting] = useState(false);
   const [micPerm, setMicPerm] = useState<MicPermissionState>("unknown");
   const [errorText, setErrorText] = useState("");
-  const [transcriptLines, setTranscriptLines] = useState<TranscriptLine[]>([
-    {
-      id: "welcome-hint",
-      role: "agent",
-      text: `Assalam-o-Alaikum! Main ${displaySalesmanName} hoon. Baat shuru karne ke liye Start Talking dabayein — main pehle aap ka naam jaanoonga.`,
-    },
-  ]);
+  const [transcriptLines, setTranscriptLines] = useState<TranscriptLine[]>(() => {
+    if (typeof window !== "undefined" && subdomain && (initialStage === "SHOPPING" || sessionStorage.getItem(welcomeKey(subdomain)) === "1")) {
+      try {
+        const saved = sessionStorage.getItem(`mb_el_transcript_${subdomain}`);
+        if (saved) {
+          const parsed = JSON.parse(saved);
+          if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        }
+      } catch {}
+      const isCheckout = window.location?.pathname?.includes("/checkout");
+      return [
+        {
+          id: "resume-hint",
+          role: "agent",
+          text: isCheckout
+            ? "Aap checkout form khud fill kar sakte hain ya mujhe apna naam, mobile aur address bata dein — main fill kar deta hoon."
+            : "Ji sir, batayein kya dekhna chahenge?",
+        },
+      ];
+    }
+    return [
+      {
+        id: "welcome-hint",
+        role: "agent",
+        text: `Assalam-o-Alaikum! Main ${displaySalesmanName} hoon. Baat shuru karne ke liye Start Talking dabayein — main pehle aap ka naam jaanoonga.`,
+      },
+    ];
+  });
+
+  useEffect(() => {
+    if (typeof window === "undefined" || !subdomain || stage !== "SHOPPING") return;
+    try {
+      sessionStorage.setItem(`mb_el_transcript_${subdomain}`, JSON.stringify(transcriptLines.slice(-10)));
+    } catch {}
+  }, [transcriptLines, subdomain, stage]);
 
   useEffect(() => {
     if (typeof window === "undefined" || !window.matchMedia) return;

@@ -169,6 +169,19 @@ chk(12, "Ambiguous approval ('looks good') never authorizes submission",
     res_amb.get("ready_to_submit") is False
     and svc2.get_state(sid2) == "ORDER_REVIEW_READY")
 
+# Module 8: once review summary + "Sir, order confirm kar doon?" is shown,
+# natural customer confirms ("haan", "ok", "confirm", "theek hai", "kar do") succeed
+for nat_phrase in ("haan", "ok", "confirm", "theek hai", "kar do"):
+    svc_nat = VoiceOrderService()
+    sid_nat = f"mod9-nat-{nat_phrase.replace(' ', '_')}"
+    run_collection(svc_nat, sid_nat)
+    # Mid-form check: before review question asked, "ok" stays rejected; after asking, accepted
+    svc_nat.mark_review_question_asked(sid_nat)
+    r_nat = svc_nat.record_field(sid_nat, nat_phrase)
+    chk(12, f"Natural post-review confirmation '{nat_phrase}' authorizes approval",
+        r_nat.get("ready_to_submit") is True
+        and svc_nat.get_state(sid_nat) == "AWAITING_EXPLICIT_APPROVAL")
+
 svc2.record_field(sid2, "confirm order")
 pre_version = svc2.get_session(sid2).order_review_version
 svc2.correct_field(sid2, "phone", "03211234567")

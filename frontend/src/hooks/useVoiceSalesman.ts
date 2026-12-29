@@ -75,9 +75,31 @@ export interface UseVoiceSalesmanOptions {
   onResumeRequested?: () => void;
   interactionMode?: "voice" | "text";
   isWelcomeStage?: boolean;
+  manualMode?: boolean;
 }
 
 export function useVoiceSalesman(subdomain: string, options?: UseVoiceSalesmanOptions) {
+  const initialManual =
+    Boolean(options?.manualMode) ||
+    (typeof window !== "undefined" && Boolean(subdomain) && sessionStorage.getItem(`mb_manual_mode_${subdomain}`) === "1");
+  const isCheckoutPath =
+    typeof window !== "undefined" && Boolean(window.location?.pathname?.includes("/checkout"));
+  const initialSavedReply = (() => {
+    if (typeof window === "undefined" || !subdomain || options?.isWelcomeStage) return "";
+    try {
+      return (sessionStorage.getItem(`mb_last_reply_${subdomain}`) || "").trim();
+    } catch {
+      return "";
+    }
+  })();
+  const initialSavedUser = (() => {
+    if (typeof window === "undefined" || !subdomain || options?.isWelcomeStage) return "";
+    try {
+      return (sessionStorage.getItem(`mb_last_user_${subdomain}`) || "").trim();
+    } catch {
+      return "";
+    }
+  })();
   // Conversational states exposed to UI
   const [isListening, setIsListening] = useState(false);
   const [isSpeaking, setIsSpeaking] = useState(false);
@@ -100,24 +122,32 @@ export function useVoiceSalesman(subdomain: string, options?: UseVoiceSalesmanOp
     return "male";
   });
 
-  const [currentText, setCurrentText] = useState("");
+  const [currentText, setCurrentText] = useState(initialSavedUser);
   const [partialTranscript, setPartialTranscript] = useState("");
-  const [finalTranscript, setFinalTranscript] = useState("");
+  const [finalTranscript, setFinalTranscript] = useState(initialSavedUser);
   const [micError, setMicError] = useState("");
   const [sttError, setSttError] = useState("");
 
-  const [salesmanReply, setSalesmanReply] = useState(
-    `Assalam-o-Alaikum! Main ${initialSalesmanName} hoon. Aap ka naam kya hai?`
-  );
+  const [salesmanReply, setSalesmanReply] = useState(() => {
+    if (options?.isWelcomeStage) {
+      return `Assalam-o-Alaikum! Main ${initialSalesmanName} hoon. Aap ka naam kya hai?`;
+    }
+    if (initialSavedReply) return initialSavedReply;
+    if (isCheckoutPath) {
+      return "Aap form khud fill kar sakte hain ya apna naam, mobile number aur delivery address bata dein — main fill kar deta hoon.";
+    }
+    return "Ji sir, batayein kya dekhna chahenge?";
+  });
   const [lang, setLang] = useState<"ur-PK" | "en-US">("ur-PK");
 
   // VoiceTransport abstraction (ready for elevenlabs_realtime swap via env)
   const transportRef = useRef<VoiceTransport | null>(null);
 
   // Synchronization and state refs
+  const manualModeRef = useRef<boolean>(initialManual);
   const isSpeakingRef = useRef<boolean>(false);
   const isMutedRef = useRef<boolean>(false);
-  const autoListenRef = useRef<boolean>(true);
+  const autoListenRef = useRef<boolean>(!initialManual);
   const echoCooldownUntilRef = useRef<number>(0);
   const welcomePlayedRef = useRef<boolean>(false);
   const welcomeDismissedRef = useRef<boolean>(false);
@@ -266,6 +296,68 @@ export function useVoiceSalesman(subdomain: string, options?: UseVoiceSalesmanOp
       clearTranscriptState();
     }
   }, [options?.interactionMode, clearTranscriptState]);
+
+  // Hard lock when customer enters Manual Shopping: mic OFF, TTS OFF, zero actions/restarts
+  const enterManualLock = useCallback(() => {
+    manualModeRef.current = true;
+    autoListenRef.current = false;
+    micOffByUserRef.current = true;
+    setMicManuallyOff(true);
+    welcomeDismissedRef.current = true;
+    welcomePlayedRef.current = true;
+    welcomeBlockedPendingTapRef.current = false;
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
+    }
+    activeTurnEpochRef.current++;
+    if (chatWatchdogRef.current) {
+      clearTimeout(chatWatchdogRef.current);
+      chatWatchdogRef.current = null;
+    }
+    if (holdingTimerRef.current) {
+      clearTimeout(holdingTimerRef.current);
+      holdingTimerRef.current = null;
+    }
+    if (scrollFallbackTimerRef.current) {
+      clearTimeout(scrollFallbackTimerRef.current);
+      scrollFallbackTimerRef.current = null;
+    }
+    pendingScrollTargetRef.current = null;
+    transportRef.current?.stopListening();
+    setIsListening(false);
+    transportRef.current?.stopSpeaking();
+    isSpeakingRef.current = false;
+    setIsSpeaking(false);
+    isHandlingChatRef.current = false;
+    setIsHandlingChat(false);
+    setIsTranscribing(false);
+    assistantWebSocket.cancelTTS();
+    clearTranscriptState();
+  }, [clearTranscriptState]);
+
+  useEffect(() => {
+    const isManual = Boolean(options?.manualMode);
+    manualModeRef.current = isManual;
+    if (isManual) {
+      enterManualLock();
+    }
+  }, [options?.manualMode, enterManualLock]);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || !subdomain || isWelcomeStageRef.current) return;
+    if (!salesmanReply || salesmanReply.includes("Aap ka naam kya hai?")) return;
+    try {
+      sessionStorage.setItem(`mb_last_reply_${subdomain}`, salesmanReply);
+    } catch {}
+  }, [salesmanReply, subdomain]);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || !subdomain || isWelcomeStageRef.current || !finalTranscript) return;
+    try {
+      sessionStorage.setItem(`mb_last_user_${subdomain}`, finalTranscript);
+    } catch {}
+  }, [finalTranscript, subdomain]);
 
   // Ref-bridged handlers so transport callbacks always see latest hook closures
   const handleUserSpeechRef = useRef<(message: string) => Promise<void>>(async () => {});
@@ -432,9 +524,10 @@ export function useVoiceSalesman(subdomain: string, options?: UseVoiceSalesmanOp
     []
   );
 
-  // Play single or sentence-queued TTS URLs via VoiceTransport (silent in Text mode)
+  // Play single or sentence-queued TTS URLs via VoiceTransport (silent in Text or Manual mode)
   const playSpeech = useCallback(
     (text: string, audioUrl?: string | null, ttsTextOverride?: string, audioUrls?: string[] | null) => {
+      if (manualModeRef.current) return;
       if (textOnlyModeRef.current || isMutedRef.current || !text || isStoppedRef.current) return;
 
       lastSalesmanSpokenRef.current = text;
@@ -453,6 +546,7 @@ export function useVoiceSalesman(subdomain: string, options?: UseVoiceSalesmanOp
 
   // Immediate store-screen personal greeting after name capture
   const greetWithName = useCallback((name: string) => {
+    if (manualModeRef.current) return;
     const clean = (name || "").trim();
     if (!clean) return;
     console.log("[Voice][ScreenAction] Greeting customer on store screen:", clean);
@@ -512,6 +606,7 @@ export function useVoiceSalesman(subdomain: string, options?: UseVoiceSalesmanOp
   // Shared /chat turn dispatcher for both spoken voice and typed text input
   const dispatchChatTurn = useCallback(
     async (message: string, opts?: { fromTextInput?: boolean }) => {
+      if (manualModeRef.current) return;
       const trimmed = message.trim();
       if (!trimmed || !subdomain) return;
       const fromTextInput = Boolean(opts?.fromTextInput);
@@ -832,6 +927,8 @@ export function useVoiceSalesman(subdomain: string, options?: UseVoiceSalesmanOp
             try {
               localStorage.removeItem(`${CART_KEY_PREFIX}_${subdomain}`);
               sessionStorage.removeItem(`mb_order_draft_${subdomain}`);
+              sessionStorage.removeItem(`mb_last_reply_${subdomain}`);
+              sessionStorage.removeItem(`mb_last_user_${subdomain}`);
             } catch {}
           }
           // Typed commands (or muted / audio-less turns) scroll immediately instead of waiting 2.2s for audio start
@@ -911,7 +1008,7 @@ export function useVoiceSalesman(subdomain: string, options?: UseVoiceSalesmanOp
 
   // Process interim and final STT transcripts from VoiceTransport
   const handleTranscriptInput = useCallback((transcript: string, isFinal: boolean) => {
-    if (!transcript) return;
+    if (!transcript || manualModeRef.current) return;
 
     // -1. Explicit Manual Shopping command ("manual shopping karni hai") in Welcome or Shopping -> exit to full manual mode
     if (isManualShoppingCommand(transcript)) {
@@ -1156,6 +1253,9 @@ export function useVoiceSalesman(subdomain: string, options?: UseVoiceSalesmanOp
   handleTranscriptInputRef.current = handleTranscriptInput;
 
   const startMic = useCallback((opts?: { userInitiated?: boolean }): boolean => {
+    if (manualModeRef.current) {
+      return false;
+    }
     if (opts?.userInitiated) {
       textOnlyModeRef.current = false;
     }
@@ -1250,10 +1350,10 @@ export function useVoiceSalesman(subdomain: string, options?: UseVoiceSalesmanOp
         setIsHandlingChat(false);
         // Short 220ms settle before mic opens, without blocking real queries
         echoCooldownUntilRef.current = Date.now() + 220;
-        if (autoListenRef.current && !isMutedRef.current && !textOnlyModeRef.current) {
+        if (!manualModeRef.current && autoListenRef.current && !isMutedRef.current && !textOnlyModeRef.current) {
           setTimeout(() => {
             echoCooldownUntilRef.current = 0;
-            if (!isSpeakingRef.current && autoListenRef.current && !isMutedRef.current && !textOnlyModeRef.current) {
+            if (!manualModeRef.current && !isSpeakingRef.current && autoListenRef.current && !isMutedRef.current && !textOnlyModeRef.current) {
               transportRef.current?.startListening(langRef.current);
             }
           }, 240);
@@ -1266,6 +1366,7 @@ export function useVoiceSalesman(subdomain: string, options?: UseVoiceSalesmanOp
         isSpeakingRef.current = false;
         setIsSpeaking(false);
         setAutoplayBlocked(true);
+        if (manualModeRef.current) return;
         if (isWelcomeStageRef.current && !welcomeDismissedRef.current) {
           welcomeBlockedPendingTapRef.current = true;
         }
@@ -1280,9 +1381,9 @@ export function useVoiceSalesman(subdomain: string, options?: UseVoiceSalesmanOp
             window.dispatchEvent(new CustomEvent("salesman:speak_scroll", { detail: pendingScroll }));
           } catch {}
         }
-        if (autoListenRef.current && !isMutedRef.current && !textOnlyModeRef.current) {
+        if (!manualModeRef.current && autoListenRef.current && !isMutedRef.current && !textOnlyModeRef.current) {
           setTimeout(() => {
-            if (!isSpeakingRef.current && autoListenRef.current && !isMutedRef.current && !textOnlyModeRef.current) {
+            if (!manualModeRef.current && !isSpeakingRef.current && autoListenRef.current && !isMutedRef.current && !textOnlyModeRef.current) {
               transportRef.current?.startListening(langRef.current);
             }
           }, 250);
@@ -1307,6 +1408,7 @@ export function useVoiceSalesman(subdomain: string, options?: UseVoiceSalesmanOp
       undefined,
       undefined,
       ({ text, isFinal, error }) => {
+        if (manualModeRef.current) return;
         if (error) {
           setSttError(error);
           setIsTranscribing(false);
@@ -1368,7 +1470,7 @@ export function useVoiceSalesman(subdomain: string, options?: UseVoiceSalesmanOp
     let isMounted = true;
     const activeSid = getStickySessionId();
 
-    if (!isWelcomeStageRef.current) {
+    if (!isWelcomeStageRef.current || manualModeRef.current) {
       welcomeDismissedRef.current = true;
       welcomePlayedRef.current = true;
       return;
@@ -1390,7 +1492,7 @@ export function useVoiceSalesman(subdomain: string, options?: UseVoiceSalesmanOp
         )}`
       )
       .then((res) => {
-        if (!isMounted) return;
+        if (!isMounted || manualModeRef.current || welcomeDismissedRef.current || !isWelcomeStageRef.current) return;
         if (res.data.salesman_name) {
           setSalesmanName(formatSalesmanName(res.data.salesman_name, DEFAULT_SALESMAN_NAME));
         }
@@ -1429,7 +1531,7 @@ export function useVoiceSalesman(subdomain: string, options?: UseVoiceSalesmanOp
       })
       .catch((err) => {
         console.warn("[Voice][Welcome] Greeting fetch failed:", err);
-        if (!isMounted) return;
+        if (!isMounted || manualModeRef.current || welcomeDismissedRef.current || !isWelcomeStageRef.current) return;
         const fallback = "Assalam-o-Alaikum! Aap ka naam kya hai?";
         welcomeMessageRef.current = fallback;
         setSalesmanReply(fallback);
@@ -1445,6 +1547,7 @@ export function useVoiceSalesman(subdomain: string, options?: UseVoiceSalesmanOp
     const handleFirstInteraction = () => {
       if (firstInteractionDoneRef.current) return;
       firstInteractionDoneRef.current = true;
+      if (manualModeRef.current) return;
       void transportRef.current?.initAudioConstraints();
       setAutoplayBlocked(false);
       if (welcomeBlockedPendingTapRef.current && !welcomeDismissedRef.current && welcomeMessageRef.current) {
@@ -1462,7 +1565,7 @@ export function useVoiceSalesman(subdomain: string, options?: UseVoiceSalesmanOp
           welcomeAudioUrlRef.current ?? null,
           welcomeTtsTextRef.current || undefined,
         );
-      } else if (!isSpeakingRef.current && autoListenRef.current && !isMutedRef.current) {
+      } else if (!manualModeRef.current && !isSpeakingRef.current && autoListenRef.current && !isMutedRef.current && !textOnlyModeRef.current) {
         transportRef.current?.startListening(langRef.current);
       }
     };
@@ -1583,5 +1686,6 @@ export function useVoiceSalesman(subdomain: string, options?: UseVoiceSalesmanOp
     micManuallyOff,
     clearTranscriptState,
     markWelcomeDismissed,
+    enterManualLock,
   };
 }

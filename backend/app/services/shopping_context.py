@@ -80,6 +80,7 @@ class ShoppingRequirements:
     selected_variant_id: Optional[str] = None
 
     # ── Conversation tracking ──────────────────────────────────────────────
+    awaiting_more_or_checkout: bool = False
     questions_asked: List[str] = field(default_factory=list)
     preference_change_count: int = 0
     last_updated_at: float = field(default_factory=time.time)
@@ -280,6 +281,8 @@ def update_requirements(
     # Active intent
     if "active_intent" in updates:
         updated.active_intent = updates["active_intent"]
+    if "awaiting_more_or_checkout" in updates:
+        updated.awaiting_more_or_checkout = bool(updates["awaiting_more_or_checkout"])
 
     updated.preference_change_count += len(changes)
     updated.last_updated_at = time.time()

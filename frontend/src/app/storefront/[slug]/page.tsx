@@ -309,9 +309,7 @@ function StorefrontContent({ slug }: { slug: string }) {
           break;
         }
 
-        // Add validated cart item to CartContext.
-        // Validation (product exists, in stock, correct store) already done
-        // server-side in add_to_cart_validate(). Frontend uses CartContext.
+        // Add validated cart item to CartContext without jumping or flashing drawers during shopping
         case "add_to_cart": {
           const item = action.cart_item;
           if (item?.product_id && item?.price != null) {
@@ -326,14 +324,23 @@ function StorefrontContent({ slug }: { slug: string }) {
               variant_info: item.variant_info,
               available_variants: item.available_variants,
             });
-            setIsCartOpen(true);
           }
           break;
         }
 
-        // Navigate to checkout using existing Next.js router.
+        // Navigate smoothly to checkout using existing Next.js router.
         case "go_to_checkout": {
-          router.push(`/storefront/${slug}/checkout`);
+          setIsCartOpen(false);
+          if (typeof document !== "undefined") {
+            document.body.style.transition = "opacity 180ms ease";
+            document.body.style.opacity = "0.92";
+          }
+          window.setTimeout(() => {
+            if (typeof document !== "undefined") {
+              document.body.style.opacity = "1";
+            }
+            router.push(`/storefront/${slug}/checkout`);
+          }, 160);
           break;
         }
 
@@ -379,7 +386,7 @@ function StorefrontContent({ slug }: { slug: string }) {
           break;
         }
 
-        // Booking / order collection: add validated cart_item, open Cart briefly, then route to Checkout form
+        // Smooth checkout transition (on "nahi, final hai" or order collection start)
         case "collect_order_info": {
           const item = action.cart_item;
           if (item?.product_id && item?.price != null) {
@@ -394,12 +401,18 @@ function StorefrontContent({ slug }: { slug: string }) {
               variant_info: item.variant_info,
               available_variants: item.available_variants,
             });
-            setIsCartOpen(true);
-            window.setTimeout(() => {
-              setIsCartOpen(false);
-              router.push(`/storefront/${slug}/checkout`);
-            }, 750);
           }
+          setIsCartOpen(false);
+          if (typeof document !== "undefined") {
+            document.body.style.transition = "opacity 180ms ease";
+            document.body.style.opacity = "0.92";
+          }
+          window.setTimeout(() => {
+            if (typeof document !== "undefined") {
+              document.body.style.opacity = "1";
+            }
+            router.push(`/storefront/${slug}/checkout`);
+          }, 160);
           break;
         }
 
@@ -737,6 +750,7 @@ function StorefrontContent({ slug }: { slug: string }) {
                   data-product-stock={String(prod.stock_quantity ?? 0)}
                   data-product-price={String(Number.isFinite(numericPrice) ? numericPrice : "")}
                   data-product-image={prod.images?.[0]?.image_url || ""}
+                  data-highlighted={isHighlighted ? "true" : "false"}
                   style={{
                     backgroundColor: "#ffffff",
                     borderRadius: "14px",

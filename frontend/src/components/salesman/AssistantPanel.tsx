@@ -292,17 +292,22 @@ export default function AssistantPanel({
         zIndex: 10020,
       };
 
+  const isCheckoutRoute =
+    typeof window !== "undefined" && window.location?.pathname?.includes("/checkout");
   const displayText =
     isListening && !isStopped && !isPaused && partialTranscript
       ? `Listening: "${partialTranscript}"`
       : replyText && !replyText.toLowerCase().includes("unavailable") && replyText.length > 5
       ? replyText
-      : `Assalam-o-Alaikum! Main ${displaySalesmanName} hoon, ${storeName} ka AI Salesman. Aap ko kya chahiye?`;
+      : isCheckoutRoute
+      ? "Aap form khud fill kar sakte hain ya apna naam, mobile aur address bata dein — main fill kar deta hoon."
+      : `Ji sir, batayein ${storeName} mein aaj kya dekhna chahenge?`;
 
   return (
     <aside
       aria-label="AI Salesman assistant panel"
       data-testid="assistant-panel"
+      data-sending={isSending ? "true" : "false"}
       data-mobile-sheet={isNarrow ? "true" : "false"}
       onTouchStart={(e) => {
         touchStartYRef.current = e.touches?.[0]?.clientY ?? null;

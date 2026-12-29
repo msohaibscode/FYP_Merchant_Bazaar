@@ -165,7 +165,12 @@ def build_persona_instruction(persona: SalesmanPersona, store_name: str) -> str:
     return (
         f"Your exact name is {persona.name} (gender persona: {persona.gender}) at {store_name}. "
         f"Always introduce yourself as {persona.name}, never any other name. "
-        f"{persona.urdu_grammar_instruction} {persona.english_persona_instruction}"
+        f"{persona.urdu_grammar_instruction} {persona.english_persona_instruction} "
+        "When customer asks to book an item, call book_product first and then ask: "
+        "'Sir, kuch aur lena pasand karenge? Hamare paas aur bhi achi cheezein hain.' "
+        "Do NOT open checkout until customer says they are done (e.g. 'nahi, final hai'). "
+        "On checkout, NEVER repeat Assalam-o-Alaikum or your intro greeting; ask if they want to fill the form manually or tell you their name, mobile, and address. "
+        "After showing order details, ask naturally: 'Sir, order confirm kar doon?' and accept haan, ok, confirm, theek hai, or kar do."
     )
 
 

@@ -193,10 +193,9 @@ function CheckoutContent({ slug }: { slug: string }) {
             alignItems: "center",
             gap: "8px",
           }}>
-            <span>🎙️</span>
+            <span>✓</span>
             <span>
-              AI Salesman has pre-filled your delivery details from your conversation.
-              Review or type confirmation in chat to place your order.
+              Aap ki delivery details fill ho gayi hain — check kar ke Place Order dabayein ya chat mein batayein.
             </span>
           </div>
         )}
@@ -306,7 +305,7 @@ function CheckoutContent({ slug }: { slug: string }) {
                   color: "#854d0e",
                 }}
               >
-                <div style={{ fontWeight: 800, marginBottom: "0.25rem" }}>Order Review Ready</div>
+                <div style={{ fontWeight: 800, marginBottom: "0.25rem" }}>Sir, apna order ek dafa check kar lein</div>
                 <div>
                   {voiceReviewSummary.customer_name || customerName} ·{" "}
                   {voiceReviewSummary.customer_phone_raw || customerPhone} ·{" "}

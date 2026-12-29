@@ -127,22 +127,23 @@ export default function WelcomeOverlay({
         reducedMotion={reducedMotion}
       />
 
-      {/* Agent speech bubble */}
+      {/* Agent greeting — soft clean text directly on dark welcome backdrop (no heavy border box) */}
       <div
         data-testid="welcome-greeting-text"
         style={{
-          marginTop: isMobile ? "0.9rem" : "1.35rem",
-          maxWidth: "520px",
+          marginTop: isMobile ? "1.1rem" : "1.5rem",
+          maxWidth: "500px",
           width: "100%",
           boxSizing: "border-box",
           textAlign: "center",
-          fontSize: isMobile ? "0.92rem" : "1rem",
-          lineHeight: 1.55,
-          color: "#f1f5f9",
-          background: "rgba(255,255,255,0.07)",
-          border: "1px solid rgba(255,255,255,0.14)",
-          borderRadius: "16px",
-          padding: isMobile ? "0.85rem 1rem" : "1rem 1.25rem",
+          fontSize: isMobile ? "1rem" : "1.12rem",
+          fontWeight: 500,
+          lineHeight: 1.6,
+          letterSpacing: "0.01em",
+          color: "#f8fafc",
+          background: "transparent",
+          border: "none",
+          padding: isMobile ? "0.25rem 0.5rem" : "0.25rem 1rem",
         }}
       >
         {greeting}
@@ -153,32 +154,32 @@ export default function WelcomeOverlay({
         aria-live="polite"
         data-testid="welcome-voice-status"
         style={{
-          marginTop: "0.75rem",
-          fontSize: isMobile ? "0.8rem" : "0.85rem",
+          marginTop: "0.65rem",
+          fontSize: isMobile ? "0.8rem" : "0.86rem",
           color: detectedName
             ? "#86efac"
             : isListening
             ? "#93c5fd"
             : autoplayBlocked
             ? "#fde68a"
-            : "#cbd5e1",
+            : "#94a3b8",
           textAlign: "center",
-          minHeight: "1.2rem",
+          minHeight: "1.25rem",
           maxWidth: "100%",
         }}
       >
         {micError || statusText}
       </div>
 
-      {/* Action buttons — stacked cleanly and always reachable inside 375px viewport */}
+      {/* Action buttons — neat spacing and clean pill styling */}
       <div
         style={{
-          marginTop: "0.95rem",
+          marginTop: "1.35rem",
           display: "flex",
           flexWrap: "wrap",
           alignItems: "center",
           justifyContent: "center",
-          gap: "0.6rem",
+          gap: "0.75rem",
           width: "100%",
           maxWidth: "420px",
         }}
@@ -193,13 +194,14 @@ export default function WelcomeOverlay({
               onStartVoice();
             }}
             style={{
-              padding: "0.72rem 1.35rem",
-              borderRadius: "10px",
+              padding: "0.75rem 1.5rem",
+              borderRadius: "9999px",
               border: "none",
               background: primaryColor,
               color: "#ffffff",
-              fontWeight: 800,
+              fontWeight: 700,
               fontSize: "0.92rem",
+              boxShadow: "0 6px 20px rgba(0,0,0,0.35)",
               cursor: voiceConnecting ? "wait" : "pointer",
               opacity: voiceConnecting ? 0.75 : 1,
             }}
@@ -217,15 +219,16 @@ export default function WelcomeOverlay({
           }}
           autoFocus
           style={{
-            padding: isMobile ? "0.68rem 1.25rem" : "0.75rem 1.85rem",
-            borderRadius: "10px",
-            border: "1px solid rgba(255,255,255,0.3)",
-            background: "transparent",
-            color: "#f9fafb",
+            padding: isMobile ? "0.72rem 1.45rem" : "0.78rem 1.9rem",
+            borderRadius: "9999px",
+            border: "none",
+            background: showVoiceStartCta ? "rgba(255,255,255,0.14)" : primaryColor,
+            color: "#ffffff",
             fontWeight: 700,
             fontSize: isMobile ? "0.9rem" : "0.95rem",
+            boxShadow: "0 6px 20px rgba(0,0,0,0.32)",
             cursor: "pointer",
-            letterSpacing: "0.02em",
+            letterSpacing: "0.015em",
           }}
         >
           Start Shopping →
@@ -241,11 +244,11 @@ export default function WelcomeOverlay({
             onManualShopping();
           }}
           style={{
-            marginTop: "0.65rem",
-            padding: "0.42rem 0.9rem",
+            marginTop: "0.85rem",
+            padding: "0.45rem 1.1rem",
             borderRadius: "9999px",
-            border: "1px solid rgba(255,255,255,0.2)",
-            background: "rgba(255,255,255,0.06)",
+            border: "none",
+            background: "rgba(255,255,255,0.08)",
             color: "#cbd5e1",
             fontWeight: 600,
             fontSize: "0.76rem",

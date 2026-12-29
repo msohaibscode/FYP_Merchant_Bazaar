@@ -297,6 +297,59 @@ def _resolve_booking_target_id(
     return None
 
 
+def _is_followup_next_intent(user_message: str) -> bool:
+    import re as _re
+    msg = (user_message or "").strip()
+    if not msg:
+        return False
+    return bool(_re.search(
+        r"\b(?:(?:nahi\s*,?\s*)?koi\s+aur|aur\s+(?:dikhao|batao|bhi|kuch|watches?|bags?|shirts?|suits?|items?|options?|products?)|doosri|dusri|next|another|other\s+one)\b",
+        msg,
+        _re.IGNORECASE,
+    ))
+
+
+def _is_product_approval_stay(user_message: str) -> bool:
+    """Matches customer approving the currently shown product ('haan ye achi hai') without asking for a switch."""
+    import re as _re
+    msg = (user_message or "").strip()
+    if not msg or _is_booking_intent(msg) or _is_followup_next_intent(msg):
+        return False
+    return bool(_re.search(
+        r"\b(?:(?:haan\s*,?\s*)?(?:ye|yeh)\s+(?:achi|achhi|acha|sahi|pyaari|pyari|mast|best)\s+hai|"
+        r"(?:bohot|bohat)\s+(?:achi|acha|sahi|pyaari)|pasand\s+(?:aayi|aaya|hai)|good\s+one|like\s+this\s+one)\b",
+        msg,
+        _re.IGNORECASE,
+    ))
+
+
+def _is_finalize_checkout_intent(
+    user_message: str,
+    session_id: Optional[str],
+    store_slug: str,
+    cart_items: list,
+) -> bool:
+    import re as _re
+    msg = (user_message or "").strip()
+    if not msg:
+        return False
+    has_pending_upsell = False
+    if session_id:
+        ctx = conversation_context_service.get_context(session_id, store_slug)
+        s_req = getattr(ctx, "shopping_requirements", None) if ctx else None
+        has_pending_upsell = bool(getattr(s_req, "awaiting_more_or_checkout", False)) if s_req else False
+    has_shared_cart = bool(session_id and salesman_core._SHARED_SESSION_CARTS.get((store_slug, session_id)))
+    has_any_cart = has_pending_upsell or bool(cart_items) or has_shared_cart
+
+    if _re.search(r"\b(?:checkout|check\s*out|bill\s+bana|proceed\s+to\s+checkout)\b", msg, _re.IGNORECASE):
+        return True
+    if _re.search(r"\bfinal\s+hai\b|\bbas\s+itna\s+hi\b|\bnahi\s+aur\s+kuch\s+nahi\b|\baur\s+kuch\s+nahi\b|\bno\s+that'?s\s+all\b|\bnothing\s+else\b", msg, _re.IGNORECASE):
+        return True
+    if has_pending_upsell and _re.fullmatch(r"(?:nahi|no|bas|nope|done|finish|that'?s\s+it)[.!?, ]*", msg, _re.IGNORECASE):
+        return True
+    return has_any_cart and bool(_re.search(r"\bnahi\s*,?\s*final\b", msg, _re.IGNORECASE))
+
+
 def _handle_booking_or_active_order(
     db: Optional[Session],
     store_id,
@@ -307,47 +360,18 @@ def _handle_booking_or_active_order(
     selected_product_id: Optional[str],
     language: str,
     correlation_id: str,
+    cart_items_snapshot: Optional[list] = None,
 ) -> tuple[bool, str, str, ToolCallPayload | None]:
     """
-    Handles direct booking ('book kar do', 'order kar do', 'ye wala le loon ga') and step-by-step
-    voice order fields (name -> mobile -> address -> summary -> confirm) deterministically.
+    Handles:
+      1. Direct booking ('book kar do'): add to cart ONLY & ask if customer wants anything else.
+      2. Finalize / proceed to checkout ('nahi, final hai'): open checkout cleanly (skip repeat greeting).
+      3. Step-by-step voice/text order fields (name -> mobile -> address -> summary -> natural confirm).
     """
     import re as _re
     from app.services import assistant_tools
     is_english = bool(language and "en" in language.lower())
-
-    if _is_booking_intent(user_message):
-        target_id = _resolve_booking_target_id(
-            db=db,
-            store_id=store_id,
-            store_slug=store_slug,
-            session_id=session_id,
-            named_product=named_product,
-            selected_product_id=selected_product_id,
-        )
-        book_res = assistant_tools.book_current_product(
-            store_id=store_id,
-            db=db,
-            store_slug=store_slug,
-            session_id=session_id or correlation_id,
-            target_product_id=target_id,
-            language=language or "ur-PK",
-        )
-        rep = book_res.get("reply", "")
-        tts_t = rep if is_english else roman_urdu_to_urdu_script(rep)
-        payload = None
-        if book_res.get("success") and book_res.get("cart_item"):
-            active_oid = session_id or correlation_id
-            payload = ToolCallPayload(
-                action="collect_order_info",
-                cart_item=book_res["cart_item"],
-                order_field=book_res.get("order_field", "name"),
-                order_summary=voice_order_service.get_full_summary(active_oid),
-                message=f"Added {book_res['cart_item'].get('product_name', '')} to cart",
-            )
-        elif book_res.get("already_placed"):
-            payload = ToolCallPayload(action="order_placed", order_id=book_res.get("order_id"))
-        return True, rep, tts_t, payload
+    active_oid = session_id or correlation_id
 
     if session_id:
         active_sess = voice_order_service.get_session(session_id)
@@ -368,6 +392,16 @@ def _handle_booking_or_active_order(
                 )
                 return True, rep, (rep if is_english else roman_urdu_to_urdu_script(rep)), None
 
+            if (
+                active_sess.state.value == "COLLECTING_NAME"
+                and _re.search(r"\b(?:khud|manual|form\s+fill\s+kar|khud\s+fill)\b", user_message, _re.IGNORECASE)
+            ):
+                rep = (
+                    "Of course sir, feel free to fill the form manually and click Place Order whenever you are ready."
+                    if is_english else "Ji bilkul sir, aaram se form fill kar ke Place Order par click kar dein."
+                )
+                return True, rep, (rep if is_english else roman_urdu_to_urdu_script(rep)), None
+
             step_res = voice_order_service.record_field(
                 session_id=session_id,
                 field_value=user_message,
@@ -376,8 +410,8 @@ def _handle_booking_or_active_order(
             payload = None
             if step_res.get("already_placed"):
                 rep = (
-                    f"Your order ({step_res.get('order_id')}) is already placed!"
-                    if is_english else f"Aap ka order pehle hi confirm ho chuka hai (ID: {step_res.get('order_id')})."
+                    "Your order is already confirmed, sir."
+                    if is_english else "Aap ka order pehle hi confirm ho chuka hai sir."
                 )
                 payload = ToolCallPayload(action="order_placed", order_id=step_res.get("order_id"))
             elif step_res.get("ready_to_submit"):
@@ -385,9 +419,10 @@ def _handle_booking_or_active_order(
                     order_id = voice_order_service.confirm_and_submit(
                         session_id=session_id, db=db, subdomain=store_slug,
                     )
+                    salesman_core._SHARED_SESSION_CARTS.pop((store_slug, session_id), None)
                     rep = (
-                        f"Thank you sir! Your order has been confirmed. Order reference is {order_id}."
-                        if is_english else f"Shukriya sir! Aap ka order confirm ho gaya hai, order ID {order_id} hai."
+                        "Thank you sir! Your order has been confirmed."
+                        if is_english else "Shukriya sir! Aap ka order confirm ho gaya hai."
                     )
                     payload = ToolCallPayload(action="order_placed", order_id=order_id)
                 except Exception as sub_err:
@@ -396,6 +431,7 @@ def _handle_booking_or_active_order(
                         if is_english else f"Maazrat sir, order submit karte waqt masla aaya: {sub_err}"
                     )
             elif step_res.get("valid") and step_res.get("next_field") == "review":
+                voice_order_service.mark_review_question_asked(session_id)
                 summary = step_res.get("order_summary") or {}
                 items_txt = ", ".join(
                     f"{it.get('product_name')} x{it.get('quantity', 1)}"
@@ -406,9 +442,9 @@ def _handle_booking_or_active_order(
                 cphone = summary.get("customer_phone_raw") or summary.get("customer_phone_masked", "")
                 caddr = summary.get("delivery_address", "")
                 rep = (
-                    f"Please confirm your order: Name {cname}, Phone {cphone}, Address {caddr}, Items {items_txt}, Total Rs {total_amt} Cash on Delivery. Shall I confirm it?"
+                    f"Please check your order sir: Name {cname}, Phone {cphone}, Address {caddr}, Items {items_txt}, Total Rs {total_amt} Cash on Delivery. Shall I confirm the order?"
                     if is_english
-                    else f"Order details sun lein sir: Naam {cname}, Mobile {cphone}, Address {caddr}, Item {items_txt}, Total Rs {total_amt} Cash on Delivery. Kya main order confirm kar doon?"
+                    else f"Sir, apna order ek dafa check kar lein: Naam {cname}, Mobile {cphone}, Address {caddr}, Item {items_txt}, Total Rs {total_amt} Cash on Delivery. Sir, order confirm kar doon?"
                 )
                 payload = ToolCallPayload(action="confirm_order", order_field="review", order_summary=summary)
             elif step_res.get("valid") and step_res.get("next_field"):
@@ -423,9 +459,10 @@ def _handle_booking_or_active_order(
                 )
             elif step_res.get("order_summary"):
                 summary = step_res["order_summary"]
+                voice_order_service.mark_review_question_asked(session_id)
                 rep = (
-                    "Please say yes or confirm order to place it."
-                    if is_english else "Order lagane ke liye 'yes' ya 'haan confirm karo' bolein."
+                    "Shall I confirm your order now, sir?"
+                    if is_english else "Sir, order confirm kar doon?"
                 )
                 payload = ToolCallPayload(action="confirm_order", order_field="review", order_summary=summary)
             else:
@@ -433,6 +470,85 @@ def _handle_booking_or_active_order(
                     "Could you please repeat that detail?" if is_english else "Kindly woh detail dobara batayein?"
                 )
             return True, rep, (rep if is_english else roman_urdu_to_urdu_script(rep)), payload
+
+    if _is_booking_intent(user_message):
+        target_id = _resolve_booking_target_id(
+            db=db,
+            store_id=store_id,
+            store_slug=store_slug,
+            session_id=session_id,
+            named_product=named_product,
+            selected_product_id=selected_product_id,
+        )
+        book_res = assistant_tools.book_current_product(
+            store_id=store_id,
+            db=db,
+            store_slug=store_slug,
+            session_id=active_oid,
+            target_product_id=target_id,
+            language=language or "ur-PK",
+        )
+        rep = book_res.get("reply", "")
+        tts_t = rep if is_english else roman_urdu_to_urdu_script(rep)
+        payload = None
+        if book_res.get("success") and book_res.get("cart_item"):
+            if session_id:
+                ctx_b = conversation_context_service.get_context(session_id, store_slug)
+                if ctx_b and getattr(ctx_b, "shopping_requirements", None) is not None:
+                    ctx_b.shopping_requirements.awaiting_more_or_checkout = True
+            payload = ToolCallPayload(
+                action="add_to_cart",
+                cart_item=book_res["cart_item"],
+                product=book_res.get("product"),
+                message=f"Added {book_res['cart_item'].get('product_name', '')} to cart",
+            )
+        return True, rep, tts_t, payload
+
+    if _is_finalize_checkout_intent(user_message, session_id, store_slug, cart_items_snapshot or []):
+        if session_id:
+            ctx_f = conversation_context_service.get_context(session_id, store_slug)
+            if ctx_f and getattr(ctx_f, "shopping_requirements", None) is not None:
+                ctx_f.shopping_requirements.awaiting_more_or_checkout = False
+
+        shared_cart = list(salesman_core._SHARED_SESSION_CARTS.get((store_slug, active_oid), []))
+        raw_cart = cart_items_snapshot or shared_cart
+        verified_cart = assistant_tools.sanitize_cart_items(db, store_id, raw_cart) or shared_cart
+        if not verified_cart:
+            rep = (
+                "Your cart is currently empty sir. Please choose an item first."
+                if is_english else "Sir aap ka cart abhi khali hai, pehle koi cheez pasand kar lein."
+            )
+            return True, rep, (rep if is_english else roman_urdu_to_urdu_script(rep)), None
+
+        order_init = voice_order_service.start_collection(
+            session_id=active_oid,
+            store_id=store_id,
+            store_slug=store_slug,
+            cart_items=verified_cart,
+            language=language or "ur-PK",
+            skip_email=True,
+        )
+        if order_init.get("already_placed"):
+            rep = (
+                "Your order is already confirmed, sir."
+                if is_english else "Aap ka order pehle hi confirm ho chuka hai sir."
+            )
+            return True, rep, (rep if is_english else roman_urdu_to_urdu_script(rep)), ToolCallPayload(
+                action="order_placed", order_id=order_init.get("order_id")
+            )
+
+        rep = (
+            "Sure sir, opening checkout now. You can fill the form manually, or tell me your name, phone number, and delivery address and I will fill it for you."
+            if is_english
+            else "Bilkul sir, checkout khul raha hai. Aap form khud fill kar sakte hain ya apna naam, mobile number aur delivery address mujhe bata dein — main fill kar deta hoon."
+        )
+        payload = ToolCallPayload(
+            action="collect_order_info",
+            order_field="name",
+            order_summary=voice_order_service.get_full_summary(active_oid),
+            message="Opening checkout",
+        )
+        return True, rep, (rep if is_english else roman_urdu_to_urdu_script(rep)), payload
 
     return False, "", "", None
 
@@ -978,7 +1094,7 @@ async def chat_with_salesman(
     default_voice = persona.voice_for_language(req.language or "ur-PK")
     voice = tts_service.get_locked_voice(req.session_id, req.language or "ur-PK") or default_voice
 
-    # ── Addressedness Gate (bypassed during active order form collection / explicit booking) ──
+    # ── Addressedness Gate (bypassed during active order collection, booking, or clear shopping flow cues) ──
     _active_order_sess = voice_order_service.get_session(req.session_id) if req.session_id else None
     _order_in_progress = bool(
         _active_order_sess
@@ -987,7 +1103,15 @@ async def chat_with_salesman(
             "COLLECTING_ADDRESS", "ORDER_REVIEW_READY", "AWAITING_EXPLICIT_APPROVAL",
         }
     )
-    if not _order_in_progress and not _is_booking_intent(req.message):
+    _early_cart = _extract_cart_items_from_request(req)
+    _bypass_addressedness = (
+        _order_in_progress
+        or _is_booking_intent(req.message)
+        or _is_finalize_checkout_intent(req.message, req.session_id, clean_subdomain, _early_cart)
+        or _is_followup_next_intent(req.message)
+        or _is_product_approval_stay(req.message)
+    )
+    if not _bypass_addressedness:
         eval_res = await addressedness_service.evaluate_addressedness(
             transcript=req.message,
             store_name=store_name,
@@ -1093,11 +1217,11 @@ async def chat_with_salesman(
             from app.services.shopping_context import update_requirements, ShoppingRequirements, serialize_for_prompt
             s_req = getattr(ctx_live, "shopping_requirements", None) or ShoppingRequirements()
             if _re.search(r"\b(?:saari\s+cheezein|sab\s+cheezein|sab\s+products|saare\s+products|show\s+all|all\s+products|all\s+categories|sab\s+dikhao)\b", req.message, _re.IGNORECASE):
-                s_req, _ = update_requirements(s_req, {"unlock_category": True})
+                s_req, _ = update_requirements(s_req, {"unlock_category": True, "awaiting_more_or_checkout": False})
             else:
                 detected_cat = _detect_store_category(db, store_id, req.message)
                 if detected_cat:
-                    s_req, _ = update_requirements(s_req, {"category_lock": detected_cat, "category": detected_cat})
+                    s_req, _ = update_requirements(s_req, {"category_lock": detected_cat, "category": detected_cat, "awaiting_more_or_checkout": False})
             ctx_live.shopping_requirements = s_req
             active_category_lock = s_req.category_lock
             selected_product_id = s_req.selected_product_id
@@ -1154,7 +1278,7 @@ async def chat_with_salesman(
         "tenant_label": tenant_label,
     }
 
-    # ── LLM Call or Deterministic Booking / Voice Order Turn ───────────────
+    # ── LLM Call or Deterministic Booking / Flow / Voice Order Turn ──────────
     tool_call_payload: ToolCallPayload | None = None
     raw_tts_text: str = ""
     handled_booking: bool = False
@@ -1169,10 +1293,96 @@ async def chat_with_salesman(
             selected_product_id=selected_product_id,
             language=req.language or "ur-PK",
             correlation_id=correlation_id,
+            cart_items_snapshot=cart_items_snapshot,
         )
         if handled_booking:
             raw_reply, raw_tts_text, tool_call_payload = b_reply, b_tts, b_payload
-        else:
+        elif (
+            _is_product_approval_stay(req.message)
+            and selected_product_id
+        ):
+            cur_prod = assistant_tools.get_product(store_id=store_id, db=db, product_id=str(selected_product_id))
+            if cur_prod:
+                pname = cur_prod.get("name", "yeh item")
+                price_val = int(round(float(cur_prod.get("price", 0))))
+                raw_reply = (
+                    f"Glad you like {pname}, sir! It's priced at Rs {price_val}. Would you like me to add it to your cart?"
+                    if is_english
+                    else f"Ji bilkul sir, {pname} bohot zabardast choice hai, price Rs {price_val} hai. Kya main yeh aap ke liye book kar doon?"
+                )
+                raw_tts_text = raw_reply if is_english else roman_urdu_to_urdu_script(raw_reply)
+                tool_call_payload = ToolCallPayload(
+                    action="highlight_product",
+                    product=cur_prod,
+                    products=[cur_prod],
+                    explicit_filter=False,
+                    message=pname,
+                )
+                handled_booking = True
+        elif _is_followup_next_intent(req.message):
+            pool = list(locked_candidates) if locked_candidates else assistant_tools.show_all_products(store_id=store_id, db=db, in_stock_only=True).get("products", [])
+            if not locked_candidates and selected_product_id:
+                cur_prod = next((p for p in pool if str(p.get("id") or "") == str(selected_product_id)), None)
+                if cur_prod:
+                    cur_cat = cur_prod.get("category_name") or cur_prod.get("category") or assistant_tools.infer_category_from_text(cur_prod.get("name"))
+                    if cur_cat:
+                        same_cat = [p for p in pool if _category_matches(p.get("category_name") or p.get("category"), p.get("name"), cur_cat)]
+                        if same_cat:
+                            pool = same_cat
+            if pool:
+                shown_ids: set[str] = set()
+                if req.session_id:
+                    ctx_n = conversation_context_service.get_context(req.session_id, clean_subdomain)
+                    s_n = getattr(ctx_n, "shopping_requirements", None) if ctx_n else None
+                    if s_n:
+                        shown_ids = set(str(x) for x in (getattr(s_n, "discussed_product_ids", []) or []))
+                if selected_product_id:
+                    shown_ids.add(str(selected_product_id))
+                unseen = [p for p in pool if str(p.get("id") or "") not in shown_ids]
+                if unseen:
+                    target = unseen[0]
+                else:
+                    not_cur = [p for p in pool if str(p.get("id") or "") != str(selected_product_id or "")]
+                    target = not_cur[0] if not_cur else pool[0]
+                pname = target.get("name", "yeh item")
+                price_val = int(round(float(target.get("price", 0))))
+                raw_reply = (
+                    f"How about {pname}, priced at Rs {price_val}? Would you like to check this one?"
+                    if is_english
+                    else f"Sir yeh {pname} check karein, price Rs {price_val} hai. Kya yeh aap ko pasand aayi?"
+                )
+                raw_tts_text = raw_reply if is_english else roman_urdu_to_urdu_script(raw_reply)
+                tool_call_payload = ToolCallPayload(
+                    action="highlight_product",
+                    product=target,
+                    products=pool,
+                    explicit_filter=False,
+                    message=pname,
+                )
+                handled_booking = True
+        elif (
+            named_product
+            and int(named_product.get("stock_quantity", 0) or 0) > 0
+            and _re.search(r"\b(?:dikhao|dikha\s*do|show|dekhna|dekho)\b", req.message, _re.IGNORECASE)
+        ):
+            pname = named_product.get("name", "yeh item")
+            price_val = int(round(float(named_product.get("price", 0))))
+            raw_reply = (
+                f"Here is {pname}, priced at Rs {price_val}. Would you like to book it?"
+                if is_english
+                else f"Ji sir yeh {pname} check karein, bohot pyaari hai aur price Rs {price_val} hai. Kaisi lagi aap ko?"
+            )
+            raw_tts_text = raw_reply if is_english else roman_urdu_to_urdu_script(raw_reply)
+            tool_call_payload = ToolCallPayload(
+                action="highlight_product",
+                product=named_product,
+                products=[named_product],
+                explicit_filter=False,
+                message=pname,
+            )
+            handled_booking = True
+
+        if not handled_booking:
             raw_reply, raw_tts_text, tool_call_payload = await groq_service.call_groq_salesman_with_tools_bilingual(
                 system_prompt=effective_prompt,
                 user_message=req.message,
@@ -1347,9 +1557,16 @@ async def chat_with_salesman(
                             ctx.shopping_requirements = shopping_req
                     elif tool_call_payload.action == "filter_products" and tool_call_payload.products:
                         product_ids = [p["id"] for p in tool_call_payload.products if "id" in p]
-                        shopping_req, _ = update_requirements(
-                            shopping_req, {"add_search_results": product_ids[:1]}
+                        shown_pid = (
+                            str(tool_call_payload.product.get("id"))
+                            if getattr(tool_call_payload, "product", None) and tool_call_payload.product.get("id")
+                            else (product_ids[0] if product_ids else None)
                         )
+                        if shown_pid:
+                            shopping_req, _ = update_requirements(
+                                shopping_req,
+                                {"add_search_results": [shown_pid], "selected_product_id": shown_pid},
+                            )
                         ctx.shopping_requirements = shopping_req
                     elif tool_call_payload.action == "show_all_products":
                         shopping_req.discussed_product_ids = []

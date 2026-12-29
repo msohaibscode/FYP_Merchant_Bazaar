@@ -111,12 +111,13 @@ export function OrderCollectionCard({
         color: "#15803d",
       }}
     >
-      <div style={{ fontWeight: 700, marginBottom: "0.35rem" }}>📦 Order Collection</div>
+      <div style={{ fontWeight: 700, marginBottom: "0.35rem" }}>
+        {field === "review" ? "Sir, apna order ek dafa check kar lein" : "Apki Order Details"}
+      </div>
       <div style={{ display: "flex", gap: "3px", marginBottom: summary ? "0.5rem" : 0 }}>
         {ORDER_STEPS.map((step, idx) => (
           <div
             key={step}
-            title={step}
             style={{
               flex: 1,
               height: "6px",
@@ -158,7 +159,7 @@ export function OrderCollectionCard({
           )}
           {field === "review" && (
             <div style={{ marginTop: "6px", background: "#fef3c7", borderRadius: "5px", padding: "4px 6px", color: "#92400e", fontWeight: 600, fontSize: "0.66rem" }}>
-              Say &ldquo;confirm order&rdquo; / &ldquo;haan confirm karo&rdquo; to place the order.
+              Sir, order confirm kar doon?
             </div>
           )}
         </div>

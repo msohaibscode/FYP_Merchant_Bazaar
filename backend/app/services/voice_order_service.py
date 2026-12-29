@@ -50,13 +50,30 @@ EXPLICIT_APPROVAL_PHRASES = {
 }
 
 
-def _is_explicit_approval(text: str) -> bool:
+def _is_explicit_approval(text: str, allow_natural_confirm: bool = False) -> bool:
     """
     Returns True ONLY when the customer has unambiguously approved the order.
-    Rejects: "okay", "theek hai", "accha", "continue", "looks good", "fine".
+    Always rejects vague non-committal words ('looks good', 'accha', 'continue', 'fine').
+    Once the agent has displayed the order summary AND explicitly asked
+    'Sir, order confirm kar doon?' (`allow_natural_confirm=True`), natural
+    customer confirmations ('haan', 'ok', 'confirm', 'theek hai', 'kar do')
+    also authorize submission.
     """
-    clean = text.strip().lower()
-    if clean in {"okay", "ok", "theek hai", "thik hai", "accha", "acha", "continue", "looks good", "fine"}:
+    clean = re.sub(r"[.!?,،۔]+", " ", (text or "").strip().lower()).strip()
+    clean = re.sub(r"\s+", " ", clean)
+    if not clean:
+        return False
+    if clean in {"accha", "acha", "continue", "looks good", "fine"}:
+        return False
+    if allow_natural_confirm and clean in {
+        "haan", "haan ji", "ji haan", "ji",
+        "ok", "okay", "ok kar do", "okay kar do",
+        "confirm", "confirm kar do", "confirm karo",
+        "theek hai", "thik hai", "theek hai kar do", "thik hai kar do",
+        "kar do", "kardo", "haan kar do", "yes", "yes please", "bilkul",
+    }:
+        return True
+    if not allow_natural_confirm and clean in {"okay", "ok", "theek hai", "thik hai"}:
         return False
     for phrase in EXPLICIT_APPROVAL_PHRASES:
         if phrase in clean:
@@ -101,8 +118,8 @@ _PROMPTS_URDU: Dict[str, str] = {
     "email": "Aap ka email address kya hai?",
     "phone": "Aap ka phone number kya hai?",
     "address": "Aap ka delivery address batayein.",
-    "review": "Yeh hai aap ka order summary. Kya aap confirm karna chahte hain? Haan confirm karo ya koi cheez change karein.",
-    "confirm": "Kya aap yeh order place karna chahte hain? Please clearly bolein: 'Haan confirm karo' ya 'Order place karo'.",
+    "review": "Sir, apna order ek dafa check kar lein. Sir, order confirm kar doon?",
+    "confirm": "Sir, order confirm kar doon?",
 }
 
 _PROMPTS_ENGLISH: Dict[str, str] = {
@@ -110,8 +127,8 @@ _PROMPTS_ENGLISH: Dict[str, str] = {
     "email": "What is your email address?",
     "phone": "What is your phone number?",
     "address": "Please tell me your delivery address.",
-    "review": "Here is your order summary. Would you like to confirm? Say 'confirm order' or ask to change anything.",
-    "confirm": "To place this order, please say clearly: 'Confirm order' or 'Place my order'.",
+    "review": "Please review your order details, sir. Shall I confirm the order?",
+    "confirm": "Shall I confirm your order now, sir?",
 }
 
 # Delivery charge — COD only, flat rate (no delivery service exists in platform)
@@ -143,6 +160,7 @@ class OrderCollectionSession:
     order_review_version: int = 0           # Incremented on every material change
     approval_version: Optional[int] = None  # Version that was explicitly approved
     approval_timestamp: Optional[float] = None
+    review_question_asked: bool = False     # True once agent read summary & asked "Sir, order confirm kar doon?"
     # Idempotency
     submission_idempotency_key: Optional[str] = None
     skip_email: bool = False
@@ -159,6 +177,7 @@ class OrderCollectionSession:
         """Call after any material change to require fresh explicit approval."""
         self.approval_version = None
         self.approval_timestamp = None
+        self.review_question_asked = False
         self.order_review_version += 1
         if self.state in (
             OrderCollectionState.ORDER_REVIEW_READY,
@@ -221,6 +240,15 @@ class VoiceOrderService:
             "prompt_english": _PROMPTS_ENGLISH["name"],
             "prompt": prompts["name"],
         }
+
+    def mark_review_question_asked(self, session_id: str) -> None:
+        """Marks that the salesman has presented the review summary and asked 'Sir, order confirm kar doon?'."""
+        session = self._sessions.get(session_id)
+        if session and session.state in (
+            OrderCollectionState.ORDER_REVIEW_READY,
+            OrderCollectionState.AWAITING_EXPLICIT_APPROVAL,
+        ):
+            session.review_question_asked = True
 
     def record_field(
         self,
@@ -325,7 +353,7 @@ class VoiceOrderService:
         elif session.state == OrderCollectionState.ORDER_REVIEW_READY:
             # Customer has heard the summary — if they explicitly approve, advance
             # If they correct something, we handle that via correct_field()
-            if _is_explicit_approval(value):
+            if _is_explicit_approval(value, allow_natural_confirm=bool(session.review_question_asked)):
                 session.state = OrderCollectionState.AWAITING_EXPLICIT_APPROVAL
                 session.approval_version = session.order_review_version
                 session.approval_timestamp = time.time()
@@ -337,7 +365,7 @@ class VoiceOrderService:
                     "review_version": session.order_review_version,
                 }
             else:
-                # Not an explicit approval — ask again
+                # Not an explicit approval — ask again naturally
                 return {
                     "valid": True,
                     "ready_to_submit": False,
@@ -346,12 +374,12 @@ class VoiceOrderService:
                     "prompt_urdu": _PROMPTS_URDU["confirm"],
                     "prompt_english": _PROMPTS_ENGLISH["confirm"],
                     "order_summary": self.get_full_summary(session_id),
-                    "notice": "Waiting for explicit confirmation (e.g. 'confirm order' or 'haan confirm karo')",
+                    "notice": "Waiting for customer confirmation",
                 }
 
         elif session.state == OrderCollectionState.AWAITING_EXPLICIT_APPROVAL:
             # Double-check explicit approval before allowing submission
-            if _is_explicit_approval(value):
+            if _is_explicit_approval(value, allow_natural_confirm=bool(session.review_question_asked)):
                 return {
                     "valid": True,
                     "ready_to_submit": True,

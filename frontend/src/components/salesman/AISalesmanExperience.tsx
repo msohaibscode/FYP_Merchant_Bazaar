@@ -135,6 +135,48 @@ export default function AISalesmanExperience({
 
   if (voiceMode === "loading") {
     if (initialDecision.stage !== "WELCOME") {
+      const isManualSaved =
+        typeof window !== "undefined" &&
+        Boolean(subdomain) &&
+        sessionStorage.getItem(manualModeKey(subdomain)) === "1";
+      if (isManualSaved) {
+        return (
+          <button
+            type="button"
+            data-testid="salesman-reactivate-icon"
+            onClick={() => {
+              try {
+                sessionStorage.removeItem(manualModeKey(subdomain));
+                sessionStorage.setItem(`mb_panel_open_${subdomain}`, "1");
+              } catch {}
+              setInitialDecision((prev) => ({ ...prev, reason: "user_reactivate_click" }));
+              setRetryTick((n) => n + 1);
+            }}
+            aria-label="Reactivate AI Salesman"
+            style={{
+              position: "fixed",
+              bottom: "20px",
+              right: "20px",
+              zIndex: 10020,
+              background: primaryColor,
+              color: "#fff",
+              border: "none",
+              borderRadius: "9999px",
+              padding: "0.55rem 1rem",
+              fontWeight: 700,
+              fontSize: "0.8rem",
+              boxShadow: "0 6px 20px rgba(0,0,0,0.2)",
+              cursor: "pointer",
+              display: "flex",
+              alignItems: "center",
+              gap: "0.4rem",
+            }}
+          >
+            <span style={{ fontSize: "1.1rem" }}>👨‍💼</span>
+            <span>AI Salesman</span>
+          </button>
+        );
+      }
       return null;
     }
     return (
@@ -258,8 +300,14 @@ function PipelineSalesmanExperience({
   );
 
   const [stage, setStage] = useState<Stage>(() => initialStage || resolveInitialStage(subdomain).stage);
-  const [agentDisabled, setAgentDisabled] = useState(false);
-  const [manualMode, setManualMode] = useState(false);
+  const [agentDisabled, setAgentDisabled] = useState<boolean>(() => {
+    if (typeof window === "undefined" || !subdomain) return false;
+    try { return sessionStorage.getItem(agentDisabledKey(subdomain)) === "1"; } catch { return false; }
+  });
+  const [manualMode, setManualMode] = useState<boolean>(() => {
+    if (typeof window === "undefined" || !subdomain) return false;
+    try { return sessionStorage.getItem(manualModeKey(subdomain)) === "1"; } catch { return false; }
+  });
   const [paused, setPaused] = useState(false);
   const [voiceEnabled, setVoiceEnabled] = useState(false);
   const [interactionMode, setInteractionMode] = useState<"voice" | "text">(() => {
@@ -311,6 +359,7 @@ function PipelineSalesmanExperience({
     salesmanName: configuredPersona.name,
     preferredVoices,
     isWelcomeStage: stage === "WELCOME",
+    manualMode,
     interactionMode,
     onCustomerNameDetected: handleBackendCustomerName,
     onManualShoppingRequested: () => activateManualModeRef.current(),
@@ -529,30 +578,31 @@ function PipelineSalesmanExperience({
 
   const activateManualMode = useCallback(() => {
     redirectTriggeredRef.current = true;
-    voice.markWelcomeDismissed();
-    if (voice.isListening) voice.toggleMic();
-    voice.stopSpeaking();
-    core.emit("manual_mode", { enabled: true });
-    setManualMode(true);
-    setStage("SHOPPING");
     try {
       sessionStorage.setItem(welcomeKey(subdomain), "1");
       sessionStorage.setItem(manualModeKey(subdomain), "1");
     } catch {}
+    voice.enterManualLock();
+    setManualMode(true);
+    setStage("SHOPPING");
+    core.emit("manual_mode", { enabled: true });
   }, [voice, subdomain, core]);
   activateManualModeRef.current = activateManualMode;
 
   const reactivateAgent = useCallback(() => {
+    try {
+      sessionStorage.removeItem(agentDisabledKey(subdomain));
+      sessionStorage.removeItem(manualModeKey(subdomain));
+      sessionStorage.setItem(`mb_panel_open_${subdomain}`, "1");
+    } catch {}
     setAgentDisabled(false);
     setManualMode(false);
     setPaused(false);
     core.emit("resume", {});
-    try {
-      sessionStorage.removeItem(agentDisabledKey(subdomain));
-      sessionStorage.removeItem(manualModeKey(subdomain));
-    } catch {}
-    voice.startMic();
-  }, [subdomain, voice, core]);
+    if (interactionMode !== "text") {
+      setTimeout(() => voice.startMic({ userInitiated: true }), 40);
+    }
+  }, [subdomain, voice, core, interactionMode]);
 
   const previewVoice = useCallback(
     (voiceId: string) => {
